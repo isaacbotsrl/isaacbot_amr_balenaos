@@ -80,7 +80,7 @@ variables:
   - {name: ISAACBOT_AMR_SENSORS_TERRAIN, value: null, default: 'false', level: device, service: '*'}
   - {name: ISAACBOT_AMR_SENSORS_TERRAIN, value: 'false', default: 'false', level: device, service: isaacbot-amr-sensors}
   # --- Camera stream ---
-  - {name: ISAACBOT_AMR_CAMERA_ENABLE, value: null, default: 'false', level: device, service: '*'}
+  - {name: ISAACBOT_AMR_CAMERA_ENABLE, value: 'true', default: 'false', level: device, service: '*'}
   - {name: ISAACBOT_AMR_CAMERA_FPS, value: null, default: '15', level: device, service: '*'}
   - {name: ISAACBOT_AMR_CAMERA_DEPTH_PROFILE, value: null, default: 424x240, level: device, service: '*'}
   - {name: ISAACBOT_AMR_CAMERA_STREAM_PORT, value: null, default: '8081', level: device, service: '*'}
