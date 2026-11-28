@@ -31,8 +31,6 @@ variables:
   - {name: ISAACBOT_AMR_SYSTEM_NAMESPACE, value: ardennes_001, default: isaacbot, level: device, service: '*'}
   - {name: ISAACBOT_AMR_SYSTEM_USE_GPS, value: 'false', default: 'false', level: device, service: '*'}
   - {name: ISAACBOT_AMR_SYSTEM_USE_LIDAR, value: 'true', default: 'false', level: device, service: '*'}
-  - {name: ISAACBOT_AMR_SYSTEM_USE_CAMERA, value: 'true', default: 'false', level: device, service: '*'}
-  - {name: ISAACBOT_AMR_SYSTEM_FOLLOW_ME_ENABLE, value: 'true', default: 'false', level: device, service: '*'}
   - {name: ISAACBOT_AMR_SYSTEM_LAN_IP, value: null, default: 192.168.1.201, level: device, service: '*'}
   - {name: ISAACBOT_AMR_SYSTEM_LOG_MAX_MB, value: null, default: '20', level: device, service: '*'}
   - {name: ISAACBOT_AMR_SYSTEM_LOG_BACKUPS, value: null, default: '3', level: device, service: '*'}
@@ -57,12 +55,6 @@ variables:
   - {name: ISAACBOT_AMR_SYSTEM_MOUNT_LIDAR_ROLL, value: '0', default: null, level: device, service: '*'}
   - {name: ISAACBOT_AMR_SYSTEM_MOUNT_LIDAR_PITCH, value: '0', default: null, level: device, service: '*'}
   - {name: ISAACBOT_AMR_SYSTEM_MOUNT_LIDAR_YAW, value: '0', default: null, level: device, service: '*'}
-  - {name: ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_X, value: '0.29', default: null, level: device, service: '*'}
-  - {name: ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_Y, value: '0.0', default: null, level: device, service: '*'}
-  - {name: ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_Z, value: '0.545', default: null, level: device, service: '*'}
-  - {name: ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_ROLL, value: '0', default: null, level: device, service: '*'}
-  - {name: ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_PITCH, value: '-0.033', default: null, level: device, service: '*'}
-  - {name: ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_YAW, value: '0', default: null, level: device, service: '*'}
   # --- Zenoh session mode ---
   - {name: ISAACBOT_AMR_ZENOH_MODE_PLATFORM, value: null, default: peer, level: device, service: '*'}
   - {name: ISAACBOT_AMR_ZENOH_MODE_PLATFORM, value: peer, default: null, level: device, service: isaacbot-amr-platform}
@@ -80,31 +72,10 @@ variables:
   - {name: ISAACBOT_AMR_ORCH_MISSION_MANAGER, value: 'true', default: 'false', level: device, service: '*'}
   - {name: ISAACBOT_AMR_ORCH_DRIVE_MODE, value: 'true', default: 'true', level: device, service: '*'}
   - {name: ISAACBOT_AMR_ORCH_DRIVE_DEFAULT_MODE, value: assisted, default: assisted, level: device, service: '*'}
-  - {name: ISAACBOT_AMR_ORCH_NAV_USE_CAMERA, value: 'false', default: 'false', level: device, service: '*'}
   - {name: ISAACBOT_AMR_ORCH_NAV_PROFILE, value: indoor, default: indoor, level: device, service: '*'}
   # --- Sensors ---
   - {name: ISAACBOT_AMR_SENSORS_ENABLE, value: null, default: 'false', level: device, service: '*'}
   - {name: ISAACBOT_AMR_SENSORS_ENABLE, value: 'true', default: null, level: device, service: isaacbot-amr-sensors}
-  - {name: ISAACBOT_AMR_SENSORS_CAMERA_FPS, value: null, default: '15', level: device, service: '*'}
-  - {name: ISAACBOT_AMR_SENSORS_CAMERA_FPS, value: '15', default: null, level: device, service: isaacbot-amr-sensors}
-  - {name: ISAACBOT_AMR_SENSORS_CAMERA_DEPTH_PROFILE, value: null, default: 424x240, level: device, service: '*'}
-  - {name: ISAACBOT_AMR_SENSORS_CAMERA_DEPTH_PROFILE, value: 424x240, default: null, level: device, service: isaacbot-amr-sensors}
-  - {name: ISAACBOT_AMR_SENSORS_CAMERA_DEPTH_CLOUD, value: null, default: 'false', level: device, service: '*'}
-  - {name: ISAACBOT_AMR_SENSORS_CAMERA_DEPTH_CLOUD, value: 'true', default: null, level: device, service: isaacbot-amr-sensors}
-  - {name: ISAACBOT_AMR_SENSORS_CAMERA_FIDUCIALS, value: null, default: 'false', level: device, service: '*'}
-  - {name: ISAACBOT_AMR_SENSORS_CAMERA_FIDUCIALS, value: 'false', default: null, level: device, service: isaacbot-amr-sensors}
-  - {name: ISAACBOT_AMR_SENSORS_CAMERA_FIDUCIALS_DECIMATE, value: null, default: '2.0', level: device, service: '*'}
-  - {name: ISAACBOT_AMR_SENSORS_CAMERA_FIDUCIALS_DECIMATE, value: '2.0', default: null, level: device, service: isaacbot-amr-sensors}
-  - {name: ISAACBOT_AMR_SENSORS_CAMERA_DETECTION, value: null, default: 'false', level: device, service: '*'}
-  - {name: ISAACBOT_AMR_SENSORS_CAMERA_DETECTION, value: 'true', default: null, level: device, service: isaacbot-amr-sensors}
-  - {name: ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_MODEL, value: null, default: null, level: device, service: '*'}
-  - {name: ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_GPU, value: null, default: 'false', level: device, service: '*'}
-  - {name: ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_GPU, value: 'false', default: null, level: device, service: isaacbot-amr-sensors}
-  - {name: ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_MAX_RATE, value: null, default: '3.0', level: device, service: '*'}
-  - {name: ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_MAX_RATE, value: '2.0', default: null, level: device, service: isaacbot-amr-sensors}
-  - {name: ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_LABELS, value: null, default: person, level: device, service: '*'}
-  - {name: ISAACBOT_AMR_SENSORS_PERSON_DETECTION, value: null, default: 'off', level: device, service: '*'}
-  - {name: ISAACBOT_AMR_SENSORS_PERSON_DETECTION, value: required, default: null, level: device, service: isaacbot-amr-sensors}
   - {name: ISAACBOT_AMR_SENSORS_TERRAIN, value: null, default: 'false', level: device, service: '*'}
   - {name: ISAACBOT_AMR_SENSORS_TERRAIN, value: 'false', default: null, level: device, service: isaacbot-amr-sensors}
   # --- Drive interface ---

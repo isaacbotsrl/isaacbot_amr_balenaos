@@ -117,51 +117,6 @@ prune_ros_logs() {
 
 prune_ros_logs
 
-# --- BEGIN live /dev ---------------------------------------------------------------------------
-# Docker gives even a privileged container a tmpfs /dev filled once at start, so a device plugged
-# in later never shows up: after the RealSense re-enumerated (new /dev/bus/usb/002/NNN),
-# realsense2_camera logged "No RealSense devices were found!" until the container restarted
-# (2026-10-12). The kernel's devtmpfs follows hot-plug by itself (no udevd needed) and the driver
-# retries every few seconds, so mounting it over /dev lets the camera come back on its own.
-# Docker's shm, mqueue, pts and console mounts are moved onto it, so ROS shared memory and SSH ttys
-# keep working. devtmpfs is ONE instance shared with the host: never create, delete or chmod
-# anything in it (a symlinked /dev/ptmx would break pty allocation on the whole device). ptmx is a
-# bind mount instead, which only this container sees. Needs `privileged: true`; without it, or if
-# anything fails, Docker's /dev stays.
-mount_live_dev() {
-  local tmp=/tmp/live-dev m
-  grep -q devtmpfs /proc/filesystems || { echo "live /dev: kernel has no devtmpfs; keeping Docker's /dev"; return 0; }
-  mkdir -p "$tmp"
-  if ! mount -t devtmpfs devtmpfs "$tmp" 2>/dev/null; then
-    rmdir "$tmp"
-    echo "live /dev: cannot mount devtmpfs (container not privileged?); keeping Docker's /dev"
-    return 0
-  fi
-  # Check first, so a missing entry leaves Docker's /dev untouched rather than half moved.
-  for m in shm mqueue pts console ptmx; do
-    if [ ! -e "$tmp/$m" ]; then
-      umount "$tmp"; rmdir "$tmp"
-      echo "live /dev: host devtmpfs has no $m; keeping Docker's /dev"
-      return 0
-    fi
-  done
-  # Past this point a failure leaves /dev unusable, so stop the container and let
-  # `restart: always` try again rather than run the drivers on a broken /dev.
-  for m in shm mqueue pts console; do
-    if mountpoint -q "/dev/$m"; then
-      mount --move "/dev/$m" "$tmp/$m" || { echo "live /dev: moving /dev/$m failed"; exit 1; }
-    fi
-  done
-  umount /dev 2>/dev/null || umount -l /dev || { echo "live /dev: unmounting Docker's /dev failed"; exit 1; }
-  mount --move "$tmp" /dev || { echo "live /dev: moving devtmpfs to /dev failed"; exit 1; }
-  rmdir "$tmp"
-  # The host's /dev/ptmx opens the host's devpts; point it at this container's.
-  mount --bind /dev/pts/ptmx /dev/ptmx || { echo "live /dev: binding /dev/ptmx failed"; exit 1; }
-  echo "live /dev: devtmpfs mounted on /dev (USB re-plug visible without a restart)"
-}
-mount_live_dev
-# --- END live /dev -----------------------------------------------------------------------------
-
 # Process groups of the `ros2 launch` jobs (each launch's PID: they run as jobs, see set -m below).
 LAUNCH_PGIDS=()
 
@@ -261,30 +216,14 @@ ISAACBOT_AMR_SENSORS_ENABLE=$(norm_bool "${ISAACBOT_AMR_SENSORS_ENABLE:-}" false
 # One switch for GPS on the whole isaacbot: the driver here, GPS fusion in isaacbot-amr-platform.
 ISAACBOT_AMR_SYSTEM_USE_GPS=$(norm_bool "${ISAACBOT_AMR_SYSTEM_USE_GPS:-}" false)
 ISAACBOT_AMR_SYSTEM_USE_LIDAR=$(norm_bool "${ISAACBOT_AMR_SYSTEM_USE_LIDAR:-}" false)
-ISAACBOT_AMR_SYSTEM_USE_CAMERA=$(norm_bool "${ISAACBOT_AMR_SYSTEM_USE_CAMERA:-}" false)
-# fmoc person tracking (isaacbot_amr_perception) for follow-me; isaacbot_amr_perception.launch.py reads it from
-# the environment. The follow_me node itself runs in isaacbot-amr-orchestrator.
-ISAACBOT_AMR_SYSTEM_FOLLOW_ME_ENABLE=$(norm_bool "${ISAACBOT_AMR_SYSTEM_FOLLOW_ME_ENABLE:-}" false)
-export ISAACBOT_AMR_SYSTEM_FOLLOW_ME_ENABLE
-# The person tracker only sees camera/depth/points, which isaacbot_amr_realsense publishes only with
-# ISAACBOT_AMR_SENSORS_CAMERA_DEPTH_CLOUD (off by default). The launch reads the variable itself.
-if [ "$ISAACBOT_AMR_SYSTEM_FOLLOW_ME_ENABLE" = true ] && [ "$ISAACBOT_AMR_SYSTEM_USE_CAMERA" = true ] \
-    && [ "$(norm_bool "${ISAACBOT_AMR_SENSORS_CAMERA_DEPTH_CLOUD:-}" false)" != true ]; then
-  echo "WARNING: ISAACBOT_AMR_SYSTEM_FOLLOW_ME_ENABLE=true with ISAACBOT_AMR_SENSORS_CAMERA_DEPTH_CLOUD=false - no camera/depth/points for the person tracker, so no person is ever tracked"
-fi
-
-# The detector's model: the one baked into the image (Dockerfile, stage yolo-export) unless
-# ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_MODEL names another. Empty counts as unset: balena passes an empty
-# variable through, and the launch's EnvironmentVariable default only covers an unset one.
-export ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_MODEL="${ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_MODEL:-/opt/models/yolo11n.onnx}"
 
 # With no driver selected the launch has nothing to run and exits at once, so that case is
 # treated as disabled too.
 DISABLED_REASON=""
 if [ "$ISAACBOT_AMR_SENSORS_ENABLE" != true ]; then
   DISABLED_REASON="ISAACBOT_AMR_SENSORS_ENABLE=false"
-elif [ "$ISAACBOT_AMR_SYSTEM_USE_GPS" != true ] && [ "$ISAACBOT_AMR_SYSTEM_USE_LIDAR" != true ] && [ "$ISAACBOT_AMR_SYSTEM_USE_CAMERA" != true ]; then
-  DISABLED_REASON="ISAACBOT_AMR_SYSTEM_USE_GPS, ISAACBOT_AMR_SYSTEM_USE_LIDAR and ISAACBOT_AMR_SYSTEM_USE_CAMERA all false (no driver to run)"
+elif [ "$ISAACBOT_AMR_SYSTEM_USE_GPS" != true ] && [ "$ISAACBOT_AMR_SYSTEM_USE_LIDAR" != true ]; then
+  DISABLED_REASON="ISAACBOT_AMR_SYSTEM_USE_GPS and ISAACBOT_AMR_SYSTEM_USE_LIDAR both false (no driver to run)"
 fi
 
 # Idle rather than exit when disabled: `restart: always` would otherwise crash-loop this
@@ -335,13 +274,12 @@ nohup ros2 launch isaacbot_amr_sensors_bringup isaacbot_amr_sensors.launch.py \
   "${NAMESPACE_ARG[@]}" \
   use_gps:="${ISAACBOT_AMR_SYSTEM_USE_GPS}" \
   use_lidar:="${ISAACBOT_AMR_SYSTEM_USE_LIDAR}" \
-  use_camera:="${ISAACBOT_AMR_SYSTEM_USE_CAMERA}" \
   > >(rotating_log /tmp/isaacbot_amr_sensors.log "$ISAACBOT_AMR_LOG_MAX_BYTES" "$ISAACBOT_AMR_LOG_BACKUP_COUNT") 2>&1 < /dev/null &
 SENSORS_PID=$!
 set +m
 LAUNCH_PGIDS+=("$SENSORS_PID")
 CHILD_PIDS+=("$SENSORS_PID")
-echo "Sensor payload started in background (PID: $SENSORS_PID, gps=$ISAACBOT_AMR_SYSTEM_USE_GPS, lidar=$ISAACBOT_AMR_SYSTEM_USE_LIDAR, camera=$ISAACBOT_AMR_SYSTEM_USE_CAMERA, person_tracking=$ISAACBOT_AMR_SYSTEM_FOLLOW_ME_ENABLE)"
+echo "Sensor payload started in background (PID: $SENSORS_PID, gps=$ISAACBOT_AMR_SYSTEM_USE_GPS, lidar=$ISAACBOT_AMR_SYSTEM_USE_LIDAR)"
 
 # **Supervise** - exit when the launch exits (crash or otherwise), so docker-compose's
 # `restart: always` (Balena) brings the drivers back up cleanly.

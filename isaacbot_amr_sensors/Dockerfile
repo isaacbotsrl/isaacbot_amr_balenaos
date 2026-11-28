@@ -12,16 +12,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# isaacbot-amr-sensors: the Ardennes sensor payload (GNSS, lidar, RealSense camera) from the
-# isaacbot_amr_sensors repo, and the perception on top of it (isaacbot_amr_perception: AprilTag, detection,
-# terrain slope, fmoc person tracking), so camera data never leaves this container.
+# isaacbot-amr-sensors: the Ardennes sensor payload (GNSS, lidar) from the isaacbot_amr_sensors repo,
+# and the perception on top of it (isaacbot_amr_perception: terrain slope from the lidar cloud).
 #
 # Sibling of isaacbot-amr-platform (base, controller, localization, safety)
-# and isaacbot-amr-orchestrator (Nav 2, mission manager, follow-me). The payload is kept in its own
-# image so a different GPS, lidar or camera is a change to this image only: its nodes only
-# publish (gps/fix, scan, rslidar_points, camera/*, tracked_person, diagnostics). Of isaacbot_amr_ros it
-# needs only the isaacbot_amr_msgs interfaces; nothing depends on isaacbot_amr_orchestrator. Joins isaacbot-amr-zenoh-router's Zenoh router over host networking, which is also
-# what lets the drivers receive the RUTX11 NMEA (UDP 10110) and the RS16 (UDP 6699/7788).
+# and isaacbot-amr-orchestrator (Nav 2, mission manager). The payload is kept in its own
+# image so a different GPS or lidar is a change to this image only: its nodes only
+# publish (gps/fix, scan, rslidar_points, terrain/*, diagnostics). It needs nothing of
+# isaacbot_amr_ros or isaacbot_amr_orchestrator. Joins isaacbot-amr-zenoh-router's Zenoh router over
+# host networking, which is also what lets the drivers receive the RUTX11 NMEA (UDP 10110) and
+# the RS16 (UDP 6699/7788).
 #
 # Deliberately lean apart from two things. An sshd on 23 (22 is isaacbot-amr-platform's, 24 is
 # isaacbot-amr-orchestrator's - host networking gives every container one port space). And the Claude
@@ -29,30 +29,6 @@
 # same on any of the three shells; as in isaacbot-amr-orchestrator it needs no rosbridge of its
 # own, because that shared namespace puts isaacbot-amr-platform's on 127.0.0.1:9090.
 
-# --- Build-only stage: the person detector's model -----------------------------------------
-# YOLO11n (Ultralytics, AGPL-3.0: fine for this in-house isaacbot, swap it before shipping isaacbots to
-# others) exported to ONNX at 320 px, about 4x cheaper than 640 on the Pi 5 CPU. Torch and
-# Ultralytics stay in this stage; only the ~10 MB .onnx reaches the runtime image. CPU torch wheels
-# keep the stage small on both arm64 (balena) and x86_64 (dev builds). Versions and the weights
-# checksum are pinned so a rebuild exports the same model.
-FROM python:3.12-slim-bookworm AS yolo-export
-ARG YOLO_WEIGHTS_URL=https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n.pt
-ARG YOLO_WEIGHTS_SHA256=0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1
-ARG YOLO_IMGSZ=320
-# libgl1 / libglib2.0-0: Ultralytics imports OpenCV (opencv-python), which links them.
-RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 \
-    && rm -rf /var/lib/apt/lists/*
-RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu \
-       torch==2.14.1 torchvision==0.29.1 \
-    && pip install --no-cache-dir ultralytics==8.4.172 onnx==1.23.2 onnxslim==0.1.98
-WORKDIR /export
-RUN python -c "import urllib.request; urllib.request.urlretrieve('${YOLO_WEIGHTS_URL}', 'yolo11n.pt')" \
-    && echo "${YOLO_WEIGHTS_SHA256}  yolo11n.pt" | sha256sum -c -
-# YOLO_OFFLINE: no update checks or requirement auto-installs during the export.
-RUN YOLO_OFFLINE=1 yolo export model=yolo11n.pt format=onnx imgsz=${YOLO_IMGSZ} \
-    && test -s yolo11n.onnx
-
-# --- Runtime image -----------------------------------------------------------------------------
 FROM ubuntu:26.04
 
 # Avoid interactive prompts during build
@@ -164,46 +140,26 @@ ARG ISAACBOT_AMR_SENSORS_REF=main
 RUN git clone https://github.com/isaacbotsrl/isaacbot_amr_sensors.git src/isaacbot_amr_sensors \
     && git -C src/isaacbot_amr_sensors checkout ${ISAACBOT_AMR_SENSORS_REF}
 
-# Perception nodes (AprilTag, YOLO detection, terrain slope, fmoc person tracking);
-# isaacbot_amr_sensors_bringup includes its launch file, which does nothing until ISAACBOT_AMR_SYSTEM_USE_CAMERA /
-# ISAACBOT_AMR_SENSORS_TERRAIN / ISAACBOT_AMR_SYSTEM_FOLLOW_ME_ENABLE is true. Pin with --build-arg ISAACBOT_AMR_PERCEPTION_REF=<ref>.
+# Perception nodes (terrain slope); isaacbot_amr_sensors_bringup includes its launch file, which does
+# nothing until ISAACBOT_AMR_SENSORS_TERRAIN is true. Pin with --build-arg ISAACBOT_AMR_PERCEPTION_REF=<ref>.
 ARG ISAACBOT_AMR_PERCEPTION_REF=main
 RUN git clone https://github.com/isaacbotsrl/isaacbot_amr_perception.git src/isaacbot_amr_perception \
     && git -C src/isaacbot_amr_perception checkout ${ISAACBOT_AMR_PERCEPTION_REF}
-
-# isaacbot_amr_ros is cloned only for isaacbot_amr_msgs (TrackedPerson); nothing else of it is built or
-# rosdep-resolved. Keep ISAACBOT_AMR_ROS_REF equal in isaacbot_amr_platform, isaacbot_amr_orchestrator,
-# isaacbot_amr_vda5050 and here.
-ARG ISAACBOT_AMR_ROS_REF=main
-RUN git clone https://github.com/isaacbotsrl/isaacbot_amr_ros.git src/isaacbot_amr_ros \
-    && git -C src/isaacbot_amr_ros checkout ${ISAACBOT_AMR_ROS_REF}
 
 RUN vcs import src < src/isaacbot_amr_sensors/sensors_deps.repos
 
 RUN rosdep init
 RUN rosdep update --rosdistro "${ROS_DISTRO}"
 # apt-get update in the same RUN: the layers above end with `rm -rf /var/lib/apt/lists/*`,
-# and rosdep shells out to a bare `apt-get install` that needs the index. Everything in src
-# except isaacbot_amr_ros, of which only isaacbot_amr_msgs is built (its hardware and Gazebo dependencies
-# are not wanted here).
+# and rosdep shells out to a bare `apt-get install` that needs the index.
 RUN apt-get update \
-    && rosdep install \
-       --from-paths $(find src -mindepth 1 -maxdepth 1 -type d ! -name isaacbot_amr_ros) src/isaacbot_amr_ros/isaacbot_amr_msgs \
-       --rosdistro "${ROS_DISTRO}" -y -i \
+    && rosdep install --from-paths src --rosdistro "${ROS_DISTRO}" -y -i \
     && rm -rf /var/lib/apt/lists/*
-
-# CPU ONNX Runtime for isaacbot_amr_perception_detection (not a rosdep key); ~15 MB, loaded only when
-# ISAACBOT_AMR_SENSORS_CAMERA_DETECTION=true.
-RUN uv pip install --system --break-system-packages onnxruntime
 
 RUN source /opt/ros/${ROS_DISTRO}/setup.bash \
     && colcon build --symlink-install --packages-up-to isaacbot_amr_sensors_bringup \
        --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
 RUN echo "source /root/ros2_ws/ardennes/install/setup.bash" >> /root/.bashrc
-
-# The person detector's model (stage yolo-export above). start.sh points
-# ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_MODEL here when the variable is unset or empty.
-COPY --from=yolo-export /export/yolo11n.onnx /opt/models/yolo11n.onnx
 
 WORKDIR /root
 

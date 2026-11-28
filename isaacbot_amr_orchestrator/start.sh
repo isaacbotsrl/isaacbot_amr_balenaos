@@ -230,15 +230,8 @@ case "${ISAACBOT_AMR_ORCH_DRIVE_DEFAULT_MODE:-assisted}" in
     ;;
 esac
 ISAACBOT_AMR_SYSTEM_USE_LIDAR=$(norm_bool "${ISAACBOT_AMR_SYSTEM_USE_LIDAR:-}" false)
-# Adds the RealSense depth cloud to the local costmap (bringup.launch.py use_camera).
-ISAACBOT_AMR_ORCH_NAV_USE_CAMERA=$(norm_bool "${ISAACBOT_AMR_ORCH_NAV_USE_CAMERA:-}" false)
-# The camera itself runs in isaacbot-amr-sensors; read here only to warn when Nav 2 would wait on it.
-ISAACBOT_AMR_SYSTEM_USE_CAMERA=$(norm_bool "${ISAACBOT_AMR_SYSTEM_USE_CAMERA:-}" false)
 # true only when the platform is isaacbot_amr_gazebo (Gazebo publishes /clock); never on the isaacbot.
 ISAACBOT_AMR_SYSTEM_USE_SIM_TIME=$(norm_bool "${ISAACBOT_AMR_SYSTEM_USE_SIM_TIME:-}" false)
-# Follow-me (isaacbot_amr_follow_me): the follow_me node runs here, next to Nav 2's Following server;
-# the same variable starts the fmoc person tracker in isaacbot-amr-sensors. Needs navigation.
-ISAACBOT_AMR_SYSTEM_FOLLOW_ME_ENABLE=$(norm_bool "${ISAACBOT_AMR_SYSTEM_FOLLOW_ME_ENABLE:-}" false)
 
 # The orchestrator stack runs on this device only when navigation is requested here AND the
 # platform bringup it drives is actually running. To run the stack on a companion controller
@@ -342,27 +335,21 @@ if [ "$START_ORCHESTRATOR" != true ]; then
 fi
 
 # Localization is automatic and has no mode to pick: isaacbot_amr_indoor_nav_manager runs
-# AMCL on the selected map (or SLAM when none is selected) while the lidar or the camera works,
-# and holds map -> odom on odometry while neither does. The variables that used to choose a
+# AMCL on the selected map (or SLAM when none is selected) while the lidar works, and
+# holds map -> odom on odometry while it does not. The variables that used to choose a
 # mode are ignored.
 for removed in ISAACBOT_AMR_ORCH_LOCALIZATION_SOURCE ISAACBOT_AMR_ORCH_NAV_MAP \
                ISAACBOT_AMR_ORCH_AMCL_INITIAL_POSE_X ISAACBOT_AMR_ORCH_AMCL_INITIAL_POSE_Y \
                ISAACBOT_AMR_ORCH_AMCL_INITIAL_POSE_YAW ISAACBOT_AMR_SYSTEM_GPS_MAP_TF; do
   if [ -n "${!removed:-}" ]; then
-    echo "WARNING: ${removed} is ignored - localization is automatic (lidar/camera -> AMCL or SLAM, neither -> odometry); delete the variable"
+    echo "WARNING: ${removed} is ignored - localization is automatic (lidar -> AMCL or SLAM, no lidar -> odometry); delete the variable"
   fi
 done
-if [ "$ISAACBOT_AMR_SYSTEM_USE_LIDAR" != true ] && [ "$ISAACBOT_AMR_SYSTEM_USE_CAMERA" != true ]; then
-  echo "WARNING: ISAACBOT_AMR_SYSTEM_USE_LIDAR and ISAACBOT_AMR_SYSTEM_USE_CAMERA are both false - nothing can localize, so the isaacbot runs on odometry only and drifts"
-fi
 
 # Both Nav 2 costmaps mark and clear from <namespace>/scan, and the navigation trees stop
 # driving when the lidar diagnostics go bad.
 if [ "$ISAACBOT_AMR_SYSTEM_USE_LIDAR" != true ]; then
-  echo "WARNING: ISAACBOT_AMR_SYSTEM_USE_LIDAR=false - no lidar driver in isaacbot-amr-sensors, so the costmaps stay empty and navigation drives blind"
-fi
-if [ "$ISAACBOT_AMR_ORCH_NAV_USE_CAMERA" = true ] && [ "$ISAACBOT_AMR_SYSTEM_USE_CAMERA" != true ]; then
-  echo "WARNING: ISAACBOT_AMR_ORCH_NAV_USE_CAMERA=true but ISAACBOT_AMR_SYSTEM_USE_CAMERA=false - the local costmap waits on camera/depth/points, which nothing publishes"
+  echo "WARNING: ISAACBOT_AMR_SYSTEM_USE_LIDAR=false - no lidar driver in isaacbot-amr-sensors, so nothing can localize (odometry only, drifts), the costmaps stay empty and navigation drives blind"
 fi
 
 # **Nav 2 - Background**
@@ -372,13 +359,12 @@ set -m  # own process group, so stop_launch_groups can signal its nodes
 nohup ros2 launch isaacbot_amr_navigation bringup.launch.py \
   use_sim_time:="${ISAACBOT_AMR_SYSTEM_USE_SIM_TIME}" \
   "${NAMESPACE_ARG[@]}" \
-  use_camera:="${ISAACBOT_AMR_ORCH_NAV_USE_CAMERA}" \
   > >(rotating_log /tmp/isaacbot_amr_nav.log "$ISAACBOT_AMR_LOG_MAX_BYTES" "$ISAACBOT_AMR_LOG_BACKUP_COUNT") 2>&1 < /dev/null &
 NAV_PID=$!
 set +m
 LAUNCH_PGIDS+=("$NAV_PID")
 CHILD_PIDS+=("$NAV_PID")
-echo "Nav 2 bringup started in background (PID: $NAV_PID, automatic localization, camera costmap=$ISAACBOT_AMR_ORCH_NAV_USE_CAMERA)"
+echo "Nav 2 bringup started in background (PID: $NAV_PID, automatic localization)"
 
 # **Mission manager - Background**
 if [ "$ISAACBOT_AMR_ORCH_MISSION_MANAGER" = true ]; then
@@ -394,31 +380,6 @@ if [ "$ISAACBOT_AMR_ORCH_MISSION_MANAGER" = true ]; then
   echo "Mission manager started in background (PID: $MISSION_PID)"
 else
   echo "Mission manager disabled (ISAACBOT_AMR_ORCH_MISSION_MANAGER=false); Nav 2 only"
-fi
-
-# **Follow-me - Background**
-# Only reached with navigation running: the follow_me node drives through the Following server
-# in isaacbot_amr_navigation's bringup. It reads drive_mode and mission_state; AUTOMATIC (which
-# follow-me needs) is only reachable with the mission manager up.
-if [ "$ISAACBOT_AMR_SYSTEM_FOLLOW_ME_ENABLE" = true ]; then
-  if [ "$ISAACBOT_AMR_ORCH_MISSION_MANAGER" != true ]; then
-    echo "WARNING: ISAACBOT_AMR_SYSTEM_FOLLOW_ME_ENABLE=true with ISAACBOT_AMR_ORCH_MISSION_MANAGER=false - drive mode cannot reach AUTOMATIC, so follow_me/start will be refused"
-  fi
-  if [ "$ISAACBOT_AMR_SYSTEM_USE_CAMERA" != true ] && [ "$ISAACBOT_AMR_SYSTEM_USE_SIM_TIME" != true ]; then
-    echo "WARNING: ISAACBOT_AMR_SYSTEM_FOLLOW_ME_ENABLE=true with ISAACBOT_AMR_SYSTEM_USE_CAMERA=false - no depth cloud for the person tracker in isaacbot-amr-sensors, so no person is ever tracked"
-  fi
-  set -m  # own process group, so stop_launch_groups can signal its nodes
-  nohup ros2 launch isaacbot_amr_follow_me isaacbot_amr_follow_me.launch.py \
-    use_sim_time:="${ISAACBOT_AMR_SYSTEM_USE_SIM_TIME}" \
-    "${NAMESPACE_ARG[@]}" \
-    > >(rotating_log /tmp/isaacbot_amr_follow_me.log "$ISAACBOT_AMR_LOG_MAX_BYTES" "$ISAACBOT_AMR_LOG_BACKUP_COUNT") 2>&1 < /dev/null &
-  FOLLOW_ME_PID=$!
-  set +m
-  LAUNCH_PGIDS+=("$FOLLOW_ME_PID")
-  CHILD_PIDS+=("$FOLLOW_ME_PID")
-  echo "Follow-me started in background (PID: $FOLLOW_ME_PID)"
-else
-  echo "Follow-me disabled (ISAACBOT_AMR_SYSTEM_FOLLOW_ME_ENABLE=false)"
 fi
 
 # **Supervise** - block until the first of the supervised processes exits (crash or
@@ -437,9 +398,6 @@ if [ "$START_DRIVE_MODE" = true ]; then
 fi
 if [ "$ISAACBOT_AMR_ORCH_MISSION_MANAGER" = true ]; then
   STATUS_ENTRIES+=("isaacbot_amr_mission_manager:$MISSION_PID")
-fi
-if [ "$ISAACBOT_AMR_SYSTEM_FOLLOW_ME_ENABLE" = true ]; then
-  STATUS_ENTRIES+=("isaacbot_amr_follow_me:$FOLLOW_ME_PID")
 fi
 
 for entry in "${STATUS_ENTRIES[@]}"; do

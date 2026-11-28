@@ -35,13 +35,7 @@ version: '2.4'
 # ISAACBOT_AMR_SYSTEM_USE_GPS           sensors: GNSS driver; platform: GPS fusion + GPS diagnostics group
 # ISAACBOT_AMR_SYSTEM_USE_LIDAR         sensors: RS16 driver; orchestrator: warns when off;
 #                                platform: Lidar diagnostics group
-# ISAACBOT_AMR_SYSTEM_USE_CAMERA        sensors: RealSense driver + camera perception; orchestrator: warns
-#                                when ISAACBOT_AMR_ORCH_NAV_USE_CAMERA or follow-me needs it;
-#                                platform: Gazebo camera in simulation only
-# ISAACBOT_AMR_SYSTEM_FOLLOW_ME_ENABLE  follow-me: sensors run the fmoc person tracker (needs the camera),
-#                                the orchestrator the follow_me node (needs navigation, the
-#                                mission manager and AUTOMATIC drive mode)
-# ISAACBOT_AMR_SYSTEM_MOUNT_<IMU|GPS|LIDAR|CAMERA>_<X|Y|Z|ROLL|PITCH|YAW>
+# ISAACBOT_AMR_SYSTEM_MOUNT_<IMU|GPS|LIDAR>_<X|Y|Z|ROLL|PITCH|YAW>
 #                                sensor mount pose relative to body_link (m, rad), read by
 #                                isaacbot_amr_description in the platform; unset = URDF default
 #
@@ -66,8 +60,6 @@ version: '2.4'
 # ISAACBOT_AMR_ORCH_DRIVE_MODE          run isaacbot_amr_drive_mode (independent of Nav 2); off = the drive UI's
 #                                joystick reaches nothing
 # ISAACBOT_AMR_ORCH_DRIVE_DEFAULT_MODE  driving mode at boot: assisted (lidar slow/stop) | manual
-# ISAACBOT_AMR_ORCH_NAV_USE_CAMERA      add the camera depth cloud to the local costmap (needs the camera
-#                                and a measured camera mount)
 # ISAACBOT_AMR_ORCH_NAV_PROFILE         indoor (global costmap = the map) | delivery (outdoor trips on a
 #                                live SLAM map: rolling 60 m global costmap)
 #
@@ -79,7 +71,6 @@ version: '2.4'
 #
 # --- isaacbot-amr-sensors ---
 # ISAACBOT_AMR_SENSORS_ENABLE           run the sensor payload drivers at all
-# ISAACBOT_AMR_SENSORS_CAMERA_*         RealSense rate/resolution, depth cloud, AprilTags, YOLO detection
 # ISAACBOT_AMR_SENSORS_TERRAIN          ground slope from the lidar cloud (needs ISAACBOT_AMR_SYSTEM_USE_LIDAR)
 #
 # --- isaacbot-amr-drive-interface ---
@@ -143,7 +134,6 @@ services:
       ISAACBOT_AMR_SYSTEM_NAMESPACE: 'isaacbot'
       ISAACBOT_AMR_SYSTEM_USE_GPS: 'false'
       ISAACBOT_AMR_SYSTEM_USE_LIDAR: 'false'
-      ISAACBOT_AMR_SYSTEM_USE_CAMERA: 'false'
       ISAACBOT_AMR_SYSTEM_MOUNT_IMU_X:
       ISAACBOT_AMR_SYSTEM_MOUNT_IMU_Y:
       ISAACBOT_AMR_SYSTEM_MOUNT_IMU_Z:
@@ -162,18 +152,12 @@ services:
       ISAACBOT_AMR_SYSTEM_MOUNT_LIDAR_ROLL:
       ISAACBOT_AMR_SYSTEM_MOUNT_LIDAR_PITCH:
       ISAACBOT_AMR_SYSTEM_MOUNT_LIDAR_YAW:
-      ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_X:
-      ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_Y:
-      ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_Z:
-      ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_ROLL:
-      ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_PITCH:
-      ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_YAW:
       ISAACBOT_AMR_ZENOH_MODE_PLATFORM: 'peer'
       ISAACBOT_AMR_PLATFORM_ENABLE: 'true'
       ISAACBOT_AMR_PLATFORM_FOXGLOVE_TOPIC_WHITELIST:
       ISAACBOT_AMR_PLATFORM_FOXGLOVE_SERVICE_WHITELIST:
 
-  # Autonomy: Nav 2 (isaacbot_amr_navigation), the mission manager, follow-me and the driving modes
+  # Autonomy: Nav 2 (isaacbot_amr_navigation), the mission manager and the driving modes
   # (isaacbot_amr_drive_mode). Idles while the platform is disabled. sshd on 24.
   isaacbot-amr-orchestrator:
     build:
@@ -191,20 +175,18 @@ services:
       ISAACBOT_AMR_SYSTEM_NAMESPACE: 'isaacbot'
       ISAACBOT_AMR_SYSTEM_USE_GPS: 'false'
       ISAACBOT_AMR_SYSTEM_USE_LIDAR: 'false'
-      ISAACBOT_AMR_SYSTEM_USE_CAMERA: 'false'
-      ISAACBOT_AMR_SYSTEM_FOLLOW_ME_ENABLE: 'false'
       ISAACBOT_AMR_ZENOH_MODE_ORCH: 'client'
       ISAACBOT_AMR_PLATFORM_ENABLE: 'true'
       ISAACBOT_AMR_ORCH_NAVIGATION: 'false'
       ISAACBOT_AMR_ORCH_MISSION_MANAGER: 'false'
       ISAACBOT_AMR_ORCH_DRIVE_MODE: 'true'
       ISAACBOT_AMR_ORCH_DRIVE_DEFAULT_MODE: 'assisted'
-      ISAACBOT_AMR_ORCH_NAV_USE_CAMERA: 'false'
       ISAACBOT_AMR_ORCH_NAV_PROFILE: 'indoor'
 
-  # Sensor payload: GNSS (isaacbot_amr_gps), RS16 lidar, RealSense camera (isaacbot_amr_sensors) and the
-  # perception nodes next to them (isaacbot_amr_perception: AprilTags, YOLO, terrain, fmoc person
-  # tracking). Idle unless ISAACBOT_AMR_SENSORS_ENABLE=true. sshd on 23.
+  # Sensor payload: GNSS (isaacbot_amr_gps) and RS16 lidar (isaacbot_amr_sensors) and the perception
+  # next to them (isaacbot_amr_perception: terrain slope). Idle unless ISAACBOT_AMR_SENSORS_ENABLE=true.
+  # sshd on 23. Not privileged: the drivers only receive UDP (NMEA 10110, RS16 6699/7788) over host
+  # networking and touch no device.
   isaacbot-amr-sensors:
     build:
       context: ./isaacbot_amr_sensors
@@ -213,30 +195,12 @@ services:
       - isaacbot-amr-zenoh-router
     restart: always
     network_mode: host
-    # The RealSense D435i enumerates under /dev/bus/usb and /dev/video* and re-enumerates on
-    # every re-plug, so a fixed `devices:` list would not follow it. Privileged alone does not
-    # either (Docker's /dev is filled once at start); start.sh mounts the kernel's devtmpfs over
-    # /dev, which needs privileged. Only needed with ISAACBOT_AMR_SYSTEM_USE_CAMERA=true.
-    privileged: true
     environment:
       ISAACBOT_AMR_SYSTEM_NAMESPACE: 'isaacbot'
       ISAACBOT_AMR_SYSTEM_USE_GPS: 'false'
       ISAACBOT_AMR_SYSTEM_USE_LIDAR: 'false'
-      ISAACBOT_AMR_SYSTEM_USE_CAMERA: 'false'
-      ISAACBOT_AMR_SYSTEM_FOLLOW_ME_ENABLE: 'false'
       ISAACBOT_AMR_ZENOH_MODE_SENSORS: 'client'
       ISAACBOT_AMR_SENSORS_ENABLE: 'false'
-      ISAACBOT_AMR_SENSORS_CAMERA_FPS: '15'
-      ISAACBOT_AMR_SENSORS_CAMERA_DEPTH_PROFILE: '424x240'
-      ISAACBOT_AMR_SENSORS_CAMERA_DEPTH_CLOUD: 'false'
-      ISAACBOT_AMR_SENSORS_CAMERA_FIDUCIALS: 'false'
-      ISAACBOT_AMR_SENSORS_CAMERA_FIDUCIALS_DECIMATE: '2.0'
-      ISAACBOT_AMR_SENSORS_CAMERA_DETECTION: 'false'
-      ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_MODEL:
-      ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_GPU: 'false'
-      ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_MAX_RATE: '3.0'
-      ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_LABELS: 'person'
-      ISAACBOT_AMR_SENSORS_PERSON_DETECTION: 'off'
       ISAACBOT_AMR_SENSORS_TERRAIN: 'false'
 
   # Drive UI (isaacbot_amr_drive_interface), served by nginx with a login on ISAACBOT_AMR_UI_PORT. Its joystick

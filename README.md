@@ -19,8 +19,8 @@ service's build context in `docker-compose.yml`:
 |--------------------|---------------------|----------------------------------------------------------------------------|
 | `isaacbot-amr-zenoh-router`  | `isaacbot_amr_zenoh_router/`  | Ubuntu 26.04 + `rmw_zenoh_cpp` only: the Zenoh router (`rmw_zenohd`) on 7447 that every ROS process connects to, as the container's only process. Its own service so platform restarts and releases leave the ROS graph up. See [ROS 2 over the isaacbot LAN](#ros-2-over-the-isaacbot-lan-zenoh) |
 | `isaacbot-amr-platform`      | `isaacbot_amr_platform/`      | Ubuntu 26.04 + ROS 2 Lyrical + isaacbot firmware (sshd, `isaacbot_amr_bringup`, rosbridge, foxglove_bridge); `start.sh` is the entrypoint |
-| `isaacbot-amr-orchestrator` | `isaacbot_amr_orchestrator/` | Ubuntu 26.04 + ROS 2 Lyrical + [`isaacbot_amr_orchestrator`](https://github.com/isaacbotsrl/isaacbot_amr_orchestrator) — the autonomy stack (Nav 2 via `isaacbot_amr_navigation`, plus `isaacbot_amr_mission_manager` and follow-me's `isaacbot_amr_follow_me`), plus an sshd on port 24 and the Claude Code CLI with `ros-mcp` registered; `start.sh` is the entrypoint. Idle unless enabled, see [Where the orchestrator runs](#where-the-orchestrator-runs) |
-| `isaacbot-amr-sensors` | `isaacbot_amr_sensors/` | Ubuntu 26.04 + ROS 2 Lyrical + [`isaacbot_amr_sensors`](https://github.com/isaacbotsrl/isaacbot_amr_sensors) — the sensor payload: RUTX11 GNSS driver (`gps/fix`), RoboSense RS16 lidar driver (`scan`, `rslidar_points`) and RealSense D435i driver (`camera/*`), with their diagnostics, and [`isaacbot_amr_perception`](https://github.com/isaacbotsrl/isaacbot_amr_perception) on top of them (AprilTag, detection, terrain slope, fmoc person tracking), plus an sshd on port 23 and the Claude Code CLI with `ros-mcp` registered. Drivers only publish, so a different sensor changes this image only; `start.sh` is the entrypoint |
+| `isaacbot-amr-orchestrator` | `isaacbot_amr_orchestrator/` | Ubuntu 26.04 + ROS 2 Lyrical + [`isaacbot_amr_orchestrator`](https://github.com/isaacbotsrl/isaacbot_amr_orchestrator) — the autonomy stack (Nav 2 via `isaacbot_amr_navigation`, plus `isaacbot_amr_mission_manager`), plus an sshd on port 24 and the Claude Code CLI with `ros-mcp` registered; `start.sh` is the entrypoint. Idle unless enabled, see [Where the orchestrator runs](#where-the-orchestrator-runs) |
+| `isaacbot-amr-sensors` | `isaacbot_amr_sensors/` | Ubuntu 26.04 + ROS 2 Lyrical + [`isaacbot_amr_sensors`](https://github.com/isaacbotsrl/isaacbot_amr_sensors) — the sensor payload: RUTX11 GNSS driver (`gps/fix`), RoboSense RS16 lidar driver (`scan`, `rslidar_points`), with their diagnostics, and [`isaacbot_amr_perception`](https://github.com/isaacbotsrl/isaacbot_amr_perception) on top of them (terrain slope), plus an sshd on port 23 and the Claude Code CLI with `ros-mcp` registered. Drivers only publish, so a different sensor changes this image only; `start.sh` is the entrypoint |
 | `isaacbot-amr-drive-interface` | `isaacbot_amr_drive_interface/` | nginx + [`isaacbot_amr_drive_interface`](https://github.com/isaacbotsrl/isaacbot_amr_drive_interface) — Boxer / IndoorNav-style drive UI on port 5000 behind a login; nginx proxies `/ws` to foxglove_bridge (no ROS inside). Plus an sshd on port 25 and the Claude Code CLI with `ros-mcp` registered. See [Drive interface](#drive-interface) |
 | `isaacbot-amr-vda5050` | `isaacbot_amr_vda5050/` | Ubuntu 26.04 + ROS 2 Lyrical + [`isaacbot_amr_vda5050`](https://github.com/isaacbotsrl/isaacbot_amr_vda5050) — the VDA 5050 2.0 fleet interface (InOrbit's MQTT connector, vendored, driving the isaacbot through `isaacbot_amr_mission_manager`), an optional Mosquitto broker (1883, WebSockets 9001), plus an sshd on port 26 and the Claude Code CLI with `ros-mcp` registered. Idle unless enabled, see [VDA 5050](#vda-5050) |
 | `isaacbot-amr-network` | `isaacbot_amr_network/` | Python + [`isaacbot_amr_networking`](https://github.com/isaacbotsrl/isaacbot_amr_networking) (`rutx11/`): web page on port 5080 (behind a login) that switches the RUTX11's Wi-Fi uplink in place and keeps the router's firewall/NAT consistent (no ROS, no sshd). See [Network uplink page](#network-uplink-page) |
@@ -410,9 +410,9 @@ Names follow `ISAACBOT_AMR_<SCOPE>_<THING>`:
   column says so where it matters.
 - **SCOPE = `SYSTEM`**: several containers act on it. Always set an `ISAACBOT_AMR_SYSTEM_*` variable for
   **all services**, never scoped to one, so they agree.
-- The prefix follows the container that *runs* the thing, not the code's layer: terrain and
-  camera perception (`isaacbot_amr_perception`) run in `isaacbot-amr-sensors`, next to the drivers, so they
-  are `ISAACBOT_AMR_SENSORS_*`.
+- The prefix follows the container that *runs* the thing, not the code's layer: terrain
+  perception (`isaacbot_amr_perception`) runs in `isaacbot-amr-sensors`, next to the drivers, so it is
+  `ISAACBOT_AMR_SENSORS_*`.
 - One exception: the Zenoh session mode is `ISAACBOT_AMR_ZENOH_MODE_<CONTAINER>`, one per container,
   grouped by name.
 
@@ -426,14 +426,10 @@ Booleans accept `true`/`1`/`yes`/`on` in any case; anything else means false.
 | `ISAACBOT_AMR_SYSTEM_NAMESPACE` | `isaacbot` | all | ROS namespace (see [ROS namespace](#ros-namespace)). Keep it equal across services. |
 | `ISAACBOT_AMR_SYSTEM_USE_GPS` | `false` | sensors, platform, orchestrator | One switch for GPS. `true`: `isaacbot-amr-sensors` starts the RUTX11 GNSS driver (`gps/fix`, `GPS fix` diagnostics) and the platform fuses it (`isaacbot_amr_gps_heading` alignment, `navsat_transform`, global EKF publishing `odometry/global`; it never publishes `map → odom`). `false`: no GPS driver, EKF on wheel odometry + IMU only. It does not change Nav 2's localization, which is always `isaacbot_amr_indoor_nav_manager`'s. |
 | `ISAACBOT_AMR_SYSTEM_USE_LIDAR` | `false` | sensors, orchestrator, platform (Lidar diagnostics group) | Starts the RoboSense RS16 driver in `isaacbot-amr-sensors`. Leave `false` on isaacbots with no lidar fitted. The orchestrator logs a warning when it is false: both Nav 2 costmaps mark and clear from `<namespace>/scan`, so navigation would drive blind. |
-| `ISAACBOT_AMR_SYSTEM_USE_CAMERA` | `false` | sensors, orchestrator | Starts the RealSense D435i driver (`isaacbot_amr_sensors`' `isaacbot_amr_realsense`) and the camera perception nodes in `isaacbot-amr-sensors` (see [isaacbot_amr_perception](../src/isaacbot_amr_perception/README.md)), and, with `ISAACBOT_AMR_SENSORS_CAMERA_DEPTH_CLOUD=true`, its depth cloud (`camera/depth/points`). It does not change Nav 2: the cloud joins the costmap only with `ISAACBOT_AMR_ORCH_NAV_USE_CAMERA`; the orchestrator reads this variable just to warn about that combination. Counts as a driver for `ISAACBOT_AMR_SENSORS_ENABLE`, so a camera-only payload does not idle. Needs USB access to the camera in the container. |
-| `ISAACBOT_AMR_SYSTEM_FOLLOW_ME_ENABLE` | `false` | sensors, orchestrator | `true` starts follow-me: the `fmoc` person tracker in `isaacbot-amr-sensors` (needs `ISAACBOT_AMR_SYSTEM_USE_CAMERA=true` and the depth cloud, `ISAACBOT_AMR_SENSORS_CAMERA_DEPTH_CLOUD=true`; off by default) and the `follow_me` node in `isaacbot-amr-orchestrator`. Following drives through Nav 2's Following server, so it needs `ISAACBOT_AMR_ORCH_NAVIGATION=true` and `ISAACBOT_AMR_ORCH_MISSION_MANAGER=true` (AUTOMATIC needs the mission manager); the orchestrator warns when the mission manager or the camera is off. |
 | `ISAACBOT_AMR_SYSTEM_LAN_IP` | `192.168.1.201` | zenoh-router | Isaacbot LAN address `isaacbot-amr-zenoh-router` binds. Not in `docker-compose.yml`; set it in balenaCloud to change it. |
 | `ISAACBOT_AMR_SYSTEM_LOG_MAX_MB` / `ISAACBOT_AMR_SYSTEM_LOG_BACKUPS` | `20` / `3` | platform, orchestrator, sensors, vda5050 | Size at which a container's process log in `/tmp` is rotated, and the rotated copies kept per log. Not in `docker-compose.yml`. |
 | `ISAACBOT_AMR_SYSTEM_ROS_LOG_MAX_MB` / `ISAACBOT_AMR_SYSTEM_ROS_LOG_KEEP_DAYS` | `300` / `7` | platform, orchestrator, sensors, vda5050 | `~/.ros/log` is trimmed at start: entries older than the days, then the oldest until under the size. Not in `docker-compose.yml`. |
 | `ISAACBOT_AMR_SYSTEM_USE_SIM_TIME` | `false` | orchestrator | `true` only when the platform is `isaacbot_amr_gazebo` (Gazebo publishes `/clock`); never on the isaacbot. Not in `docker-compose.yml`. |
-
-See [Follow-me](#follow-me) for `ISAACBOT_AMR_SYSTEM_FOLLOW_ME_ENABLE`.
 
 #### Sensor mount poses (`ISAACBOT_AMR_SYSTEM_MOUNT_*`)
 
@@ -450,8 +446,6 @@ warning in `/tmp/isaacbot_amr_bringup.log`.
 | `ISAACBOT_AMR_SYSTEM_MOUNT_GPS_ROLL` / `_PITCH` / `_YAW` [rad] | `0` |
 | `ISAACBOT_AMR_SYSTEM_MOUNT_LIDAR_X` / `_Y` / `_Z` [m] | `0` |
 | `ISAACBOT_AMR_SYSTEM_MOUNT_LIDAR_ROLL` / `_PITCH` / `_YAW` [rad] | `0` |
-| `ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_X` / `_Y` / `_Z` [m] | `0.25` / `0.0` / `0.2` (assumed, not measured) |
-| `ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_ROLL` / `_PITCH` / `_YAW` [rad] | `0` |
 
 ### Zenoh session mode (`ISAACBOT_AMR_ZENOH_MODE_*`)
 
@@ -475,27 +469,15 @@ warning in `/tmp/isaacbot_amr_bringup.log`.
 | `ISAACBOT_AMR_ORCH_MISSION_MANAGER` | `false` | vda5050 | `true` also starts `isaacbot_amr_mission_manager` on top of Nav 2. Only consulted when the orchestrator stack starts at all. The Automatic driving mode is refused without it. |
 | `ISAACBOT_AMR_ORCH_DRIVE_MODE` | `true` | | Starts `isaacbot_amr_drive_mode` (driving modes + the Assisted lidar guard), even when `ISAACBOT_AMR_ORCH_NAVIGATION=false`. `false` leaves the drive UI's joystick connected to nothing. Requires `ISAACBOT_AMR_PLATFORM_ENABLE=true`. |
 | `ISAACBOT_AMR_ORCH_DRIVE_DEFAULT_MODE` | `assisted` | | Driving mode at boot: `assisted` or `manual`. Never `automatic`. |
-| `ISAACBOT_AMR_ORCH_NAV_USE_CAMERA` | `false` | | Adds the depth cloud (`camera/depth/points`) as a second source of the **local** Nav 2 costmap. Needs `ISAACBOT_AMR_SYSTEM_USE_CAMERA=true` (the orchestrator warns otherwise) and `ISAACBOT_AMR_SENSORS_CAMERA_DEPTH_CLOUD=true` (`isaacbot-amr-sensors`). Leave it off until the camera mount (`ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_*`) is measured: with a wrong mount the camera marks obstacles in the wrong place. `false` keeps the lidar scan as the only source. |
 
-Localization has no variable: Nav 2 always plans in `<namespace>/map`, and `isaacbot_amr_indoor_nav_manager` picks AMCL on the selected map, slam_toolbox when no map is selected, or odometry only (it holds `map → odom`) while neither the lidar nor the camera works. Maps, places and the last pose live in the `isaacbot-maps` volume (`/maps/<name>/`). `ISAACBOT_AMR_ORCH_LOCALIZATION_SOURCE`, `ISAACBOT_AMR_ORCH_NAV_MAP`, `ISAACBOT_AMR_ORCH_AMCL_INITIAL_POSE_*` and `ISAACBOT_AMR_SYSTEM_GPS_MAP_TF` were removed on 2026-10-19; the containers ignore them with a warning.
+Localization has no variable: Nav 2 always plans in `<namespace>/map`, and `isaacbot_amr_indoor_nav_manager` picks AMCL on the selected map, slam_toolbox when no map is selected, or odometry only (it holds `map → odom`) while the lidar does not work. Maps, places and the last pose live in the `isaacbot-maps` volume (`/maps/<name>/`). `ISAACBOT_AMR_ORCH_LOCALIZATION_SOURCE`, `ISAACBOT_AMR_ORCH_NAV_MAP`, `ISAACBOT_AMR_ORCH_AMCL_INITIAL_POSE_*` and `ISAACBOT_AMR_SYSTEM_GPS_MAP_TF` were removed on 2026-10-19; the containers ignore them with a warning.
 
 ### Sensors (`ISAACBOT_AMR_SENSORS_*`)
 
 | Variable | Default | Effect |
 |----------|---------|--------|
 | `ISAACBOT_AMR_SENSORS_ENABLE` | `false` | `true` starts the sensor payload in `isaacbot-amr-sensors` (GNSS with `ISAACBOT_AMR_SYSTEM_USE_GPS`, lidar with `ISAACBOT_AMR_SYSTEM_USE_LIDAR`). `false` idles the container. It also idles when both `ISAACBOT_AMR_SYSTEM_USE_GPS` and `ISAACBOT_AMR_SYSTEM_USE_LIDAR` are false, since there is no driver to run. |
-| `ISAACBOT_AMR_SENSORS_CAMERA_DEPTH_CLOUD` | `false` | With `ISAACBOT_AMR_SYSTEM_USE_CAMERA=true`: publish the depth image as a `PointCloud2` (`camera/depth/points`). Needed by the costmap with `ISAACBOT_AMR_ORCH_NAV_USE_CAMERA` and by follow-me's person tracker (`ISAACBOT_AMR_SYSTEM_FOLLOW_ME_ENABLE`); off by default to save the CPU it costs. |
-| `ISAACBOT_AMR_SENSORS_CAMERA_FIDUCIALS` | `false` | With `ISAACBOT_AMR_SYSTEM_USE_CAMERA=true`: AprilTag (36h11) detection on the colour stream. The tag size in `isaacbot_amr_perception_bringup/config/apriltag.yaml` is an assumption until measured. |
-| `ISAACBOT_AMR_SENSORS_CAMERA_DETECTION` | `false` | With `ISAACBOT_AMR_SYSTEM_USE_CAMERA=true`: YOLO object detection on the colour stream (`detections`, `vision_msgs/Detection2DArray`). Needs `ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_MODEL`. |
-| `ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_MODEL` | *(unset)* | Path inside the container of a YOLOv8/v11 `.onnx` file. Unset or empty: `/opt/models/yolo11n.onnx`, YOLO11n at 320 px exported while the image is built (Ultralytics, AGPL-3.0; swap it before shipping isaacbots to others). |
-| `ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_LABELS` | `person` | Classes the detector publishes, comma-separated; empty publishes all 80 COCO classes. |
-| `ISAACBOT_AMR_SENSORS_PERSON_DETECTION` | `off` | `required`: follow-me's person tracker (fmoc) picks up only depth clusters inside a detected person, not any person-sized object (box, chair, pole). Needs `ISAACBOT_AMR_SENSORS_CAMERA_DETECTION=true`; without detections nobody is picked up. `off`: anything person-sized, as before. |
-| `ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_GPU` | `false` | `true` asks ONNX Runtime for CUDA. The isaacbot image ships CPU `onnxruntime` only, so this is for a GPU host. |
-| `ISAACBOT_AMR_SENSORS_CAMERA_FPS` | `15` | Frame rate of the colour and depth streams; the D435i only accepts `6`, `15` or `30` at these resolutions. The first knob to lower on a loaded controller, since every consumer scales with it. On the dev laptop `6` with `ISAACBOT_AMR_SENSORS_CAMERA_FIDUCIALS_DECIMATE=4.0` cut the stack from 20.6 % to 7.0 % of one core. |
-| `ISAACBOT_AMR_SENSORS_CAMERA_DEPTH_PROFILE` | `424x240` | Depth resolution. The point cloud, and with it the Nav 2 costmap work (with `ISAACBOT_AMR_ORCH_NAV_USE_CAMERA`), grows with the pixel count: `424x240` is about 100 k points, `848x480` four times that. |
-| `ISAACBOT_AMR_SENSORS_CAMERA_FIDUCIALS_DECIMATE` | `2.0` | AprilTag image decimation; higher is cheaper and detects at shorter range. About half a core on a Pi 5 at 15 fps and `2.0` (estimate). |
-| `ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_MAX_RATE` | `3.0` | Upper bound on detections per second (Hz). The default suits a CPU-only controller; raise it on a GPU host. The input resolution comes from the exported `.onnx` model, so export a 320 px model for a cheaper detector. |
-| `ISAACBOT_AMR_SENSORS_TERRAIN` | `false` | Ground slope from the lidar cloud (`terrain/incline`, `terrain/ground_confidence`). Independent of the camera; needs `ISAACBOT_AMR_SYSTEM_USE_LIDAR=true`. |
+| `ISAACBOT_AMR_SENSORS_TERRAIN` | `false` | Ground slope from the lidar cloud (`terrain/incline`, `terrain/ground_confidence`). Needs `ISAACBOT_AMR_SYSTEM_USE_LIDAR=true`. |
 
 ### Drive interface (`ISAACBOT_AMR_UI_*`)
 
@@ -584,19 +566,23 @@ Rows marked *(removed 2026-10-19)* are history only: localization became automat
 containers ignore those new names with a warning (`tools/balena_env.py` lists them as extra
 variables to delete).
 
+Rows marked *(removed 2026-11-28)* are history only: the RealSense camera and follow-me left the
+isaacbot. `tools/env_renames.yaml` no longer maps them, so `migrate` leaves them alone;
+`tools/balena_env.py` lists old and new names alike as extra variables to delete.
+
 | Old name | New name |
 |----------|----------|
 | `ISAACBOT_AMR_NAMESPACE` | `ISAACBOT_AMR_SYSTEM_NAMESPACE` |
 | `ISAACBOT_AMR_LAN_IP` | `ISAACBOT_AMR_SYSTEM_LAN_IP` |
 | `ISAACBOT_AMR_USE_GPS` | `ISAACBOT_AMR_SYSTEM_USE_GPS` |
 | `ISAACBOT_AMR_USE_LIDAR` | `ISAACBOT_AMR_SYSTEM_USE_LIDAR` |
-| `ISAACBOT_AMR_USE_CAMERA` | `ISAACBOT_AMR_SYSTEM_USE_CAMERA` |
+| `ISAACBOT_AMR_USE_CAMERA` | `ISAACBOT_AMR_SYSTEM_USE_CAMERA` (removed 2026-11-28) |
 | `ISAACBOT_AMR_USE_SIM_TIME` | `ISAACBOT_AMR_SYSTEM_USE_SIM_TIME` |
 | `ISAACBOT_AMR_LOG_MAX_MB` | `ISAACBOT_AMR_SYSTEM_LOG_MAX_MB` |
 | `ISAACBOT_AMR_LOG_BACKUPS` | `ISAACBOT_AMR_SYSTEM_LOG_BACKUPS` |
 | `ISAACBOT_AMR_ROS_LOG_MAX_MB` | `ISAACBOT_AMR_SYSTEM_ROS_LOG_MAX_MB` |
 | `ISAACBOT_AMR_ROS_LOG_KEEP_DAYS` | `ISAACBOT_AMR_SYSTEM_ROS_LOG_KEEP_DAYS` |
-| `ISAACBOT_AMR_START_FOLLOW_ME` | `ISAACBOT_AMR_SYSTEM_FOLLOW_ME_ENABLE` |
+| `ISAACBOT_AMR_START_FOLLOW_ME` | `ISAACBOT_AMR_SYSTEM_FOLLOW_ME_ENABLE` (removed 2026-11-28) |
 | `ISAACBOT_AMR_IMU_LOCALIZATION_X` | `ISAACBOT_AMR_SYSTEM_MOUNT_IMU_X` |
 | `ISAACBOT_AMR_IMU_LOCALIZATION_Y` | `ISAACBOT_AMR_SYSTEM_MOUNT_IMU_Y` |
 | `ISAACBOT_AMR_IMU_LOCALIZATION_Z` | `ISAACBOT_AMR_SYSTEM_MOUNT_IMU_Z` |
@@ -615,12 +601,12 @@ variables to delete).
 | `ISAACBOT_AMR_LIDAR_ORIENTATION_R` | `ISAACBOT_AMR_SYSTEM_MOUNT_LIDAR_ROLL` |
 | `ISAACBOT_AMR_LIDAR_ORIENTATION_P` | `ISAACBOT_AMR_SYSTEM_MOUNT_LIDAR_PITCH` |
 | `ISAACBOT_AMR_LIDAR_ORIENTATION_Y` | `ISAACBOT_AMR_SYSTEM_MOUNT_LIDAR_YAW` |
-| `ISAACBOT_AMR_CAMERA_LOCALIZATION_X` | `ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_X` |
-| `ISAACBOT_AMR_CAMERA_LOCALIZATION_Y` | `ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_Y` |
-| `ISAACBOT_AMR_CAMERA_LOCALIZATION_Z` | `ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_Z` |
-| `ISAACBOT_AMR_CAMERA_ORIENTATION_R` | `ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_ROLL` |
-| `ISAACBOT_AMR_CAMERA_ORIENTATION_P` | `ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_PITCH` |
-| `ISAACBOT_AMR_CAMERA_ORIENTATION_Y` | `ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_YAW` |
+| `ISAACBOT_AMR_CAMERA_LOCALIZATION_X` | `ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_X` (removed 2026-11-28) |
+| `ISAACBOT_AMR_CAMERA_LOCALIZATION_Y` | `ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_Y` (removed 2026-11-28) |
+| `ISAACBOT_AMR_CAMERA_LOCALIZATION_Z` | `ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_Z` (removed 2026-11-28) |
+| `ISAACBOT_AMR_CAMERA_ORIENTATION_R` | `ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_ROLL` (removed 2026-11-28) |
+| `ISAACBOT_AMR_CAMERA_ORIENTATION_P` | `ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_PITCH` (removed 2026-11-28) |
+| `ISAACBOT_AMR_CAMERA_ORIENTATION_Y` | `ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_YAW` (removed 2026-11-28) |
 | `ISAACBOT_AMR_ZENOH_MODE` | `ISAACBOT_AMR_ZENOH_MODE_PLATFORM`, `ISAACBOT_AMR_ZENOH_MODE_ORCH`, `ISAACBOT_AMR_ZENOH_MODE_SENSORS`, `ISAACBOT_AMR_ZENOH_MODE_VDA5050` |
 | `ISAACBOT_AMR_START_ROS_PLATFORM` | `ISAACBOT_AMR_PLATFORM_ENABLE` |
 | `ISAACBOT_AMR_GPS_PUBLISH_MAP_TF` | `ISAACBOT_AMR_SYSTEM_GPS_MAP_TF` (`ISAACBOT_AMR_PLATFORM_GPS_MAP_TF` until the follow-up rename) (removed 2026-10-19) |
@@ -633,20 +619,20 @@ variables to delete).
 | `ISAACBOT_AMR_DRIVE_DEFAULT_MODE` | `ISAACBOT_AMR_ORCH_DRIVE_DEFAULT_MODE` |
 | `ISAACBOT_AMR_LOCALIZATION_SOURCE` | `ISAACBOT_AMR_ORCH_LOCALIZATION_SOURCE` (removed 2026-10-19) |
 | `ISAACBOT_AMR_NAV_MAP` | `ISAACBOT_AMR_ORCH_NAV_MAP` (removed 2026-10-19) |
-| `ISAACBOT_AMR_NAV_USE_CAMERA` | `ISAACBOT_AMR_ORCH_NAV_USE_CAMERA` |
+| `ISAACBOT_AMR_NAV_USE_CAMERA` | `ISAACBOT_AMR_ORCH_NAV_USE_CAMERA` (removed 2026-11-28) |
 | `ISAACBOT_AMR_AMCL_INITIAL_POSE_X` | `ISAACBOT_AMR_ORCH_AMCL_INITIAL_POSE_X` (removed 2026-10-19) |
 | `ISAACBOT_AMR_AMCL_INITIAL_POSE_Y` | `ISAACBOT_AMR_ORCH_AMCL_INITIAL_POSE_Y` (removed 2026-10-19) |
 | `ISAACBOT_AMR_AMCL_INITIAL_POSE_YAW` | `ISAACBOT_AMR_ORCH_AMCL_INITIAL_POSE_YAW` (removed 2026-10-19) |
 | `ISAACBOT_AMR_START_SENSORS` | `ISAACBOT_AMR_SENSORS_ENABLE` |
-| `ISAACBOT_AMR_CAMERA_DEPTH_CLOUD` | `ISAACBOT_AMR_SENSORS_CAMERA_DEPTH_CLOUD` |
-| `ISAACBOT_AMR_CAMERA_DEPTH_PROFILE` | `ISAACBOT_AMR_SENSORS_CAMERA_DEPTH_PROFILE` |
-| `ISAACBOT_AMR_CAMERA_FPS` | `ISAACBOT_AMR_SENSORS_CAMERA_FPS` |
-| `ISAACBOT_AMR_CAMERA_FIDUCIALS` | `ISAACBOT_AMR_SENSORS_CAMERA_FIDUCIALS` |
-| `ISAACBOT_AMR_CAMERA_FIDUCIALS_DECIMATE` | `ISAACBOT_AMR_SENSORS_CAMERA_FIDUCIALS_DECIMATE` |
-| `ISAACBOT_AMR_CAMERA_DETECTION` | `ISAACBOT_AMR_SENSORS_CAMERA_DETECTION` |
-| `ISAACBOT_AMR_CAMERA_DETECTION_MODEL` | `ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_MODEL` |
-| `ISAACBOT_AMR_CAMERA_DETECTION_GPU` | `ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_GPU` |
-| `ISAACBOT_AMR_CAMERA_DETECTION_MAX_RATE` | `ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_MAX_RATE` |
+| `ISAACBOT_AMR_CAMERA_DEPTH_CLOUD` | `ISAACBOT_AMR_SENSORS_CAMERA_DEPTH_CLOUD` (removed 2026-11-28) |
+| `ISAACBOT_AMR_CAMERA_DEPTH_PROFILE` | `ISAACBOT_AMR_SENSORS_CAMERA_DEPTH_PROFILE` (removed 2026-11-28) |
+| `ISAACBOT_AMR_CAMERA_FPS` | `ISAACBOT_AMR_SENSORS_CAMERA_FPS` (removed 2026-11-28) |
+| `ISAACBOT_AMR_CAMERA_FIDUCIALS` | `ISAACBOT_AMR_SENSORS_CAMERA_FIDUCIALS` (removed 2026-11-28) |
+| `ISAACBOT_AMR_CAMERA_FIDUCIALS_DECIMATE` | `ISAACBOT_AMR_SENSORS_CAMERA_FIDUCIALS_DECIMATE` (removed 2026-11-28) |
+| `ISAACBOT_AMR_CAMERA_DETECTION` | `ISAACBOT_AMR_SENSORS_CAMERA_DETECTION` (removed 2026-11-28) |
+| `ISAACBOT_AMR_CAMERA_DETECTION_MODEL` | `ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_MODEL` (removed 2026-11-28) |
+| `ISAACBOT_AMR_CAMERA_DETECTION_GPU` | `ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_GPU` (removed 2026-11-28) |
+| `ISAACBOT_AMR_CAMERA_DETECTION_MAX_RATE` | `ISAACBOT_AMR_SENSORS_CAMERA_DETECTION_MAX_RATE` (removed 2026-11-28) |
 | `ISAACBOT_AMR_USE_TERRAIN` | `ISAACBOT_AMR_SENSORS_TERRAIN` |
 | `ISAACBOT_AMR_DRIVE_ENABLE` | `ISAACBOT_AMR_UI_ENABLE` |
 | `ISAACBOT_AMR_DRIVE_PORT` | `ISAACBOT_AMR_UI_PORT` |
@@ -720,28 +706,6 @@ on the isaacbot's broker (port 1883), or on its own broker with `ISAACBOT_AMR_VD
 `/tmp/isaacbot_amr_vda5050.log`, Mosquitto to `/tmp/isaacbot_amr_mosquitto.log`.
 
 The isaacbot's broker is anonymous and unencrypted: fine on the isaacbot LAN, not beyond it.
-
-## Follow-me
-
-Follow-me spans two containers, by layer. In `isaacbot-amr-sensors`, `isaacbot_amr_perception`'s `fmoc` tracks
-a person (a Python port of Intel's ADBSCAN follow-me clustering on the RealSense depth cloud) and
-publishes `tracked_person`, so the depth cloud never leaves the container. In
-`isaacbot-amr-orchestrator`, `isaacbot_amr_orchestrator`'s `isaacbot_amr_follow_me` runs following as one
-`FollowObject` goal of Nav 2's Following server, next to Nav 2 and the mission manager. The server keeps
-1.2 m from the person, turning to face them, and its velocity goes through the velocity smoother,
-the collision monitor, drive mode and the motion lock like any Nav 2 motion; follow-me never
-publishes `cmd_vel`.
-
-Enable it with `ISAACBOT_AMR_SYSTEM_FOLLOW_ME_ENABLE=true`, `ISAACBOT_AMR_SYSTEM_USE_CAMERA=true` and `ISAACBOT_AMR_SENSORS_CAMERA_DEPTH_CLOUD=true` on a isaacbot that runs Nav 2
-and the mission manager, in Automatic. Stand about 1.5 m in front of the stopped isaacbot, then start
-following from the drive UI (Navigate tab, *Follow me*), with the VDA 5050 instant action
-`startFollowing` from fleet control, or with
-`ros2 service call /isaacbot/follow_me/start std_srvs/srv/Trigger`. Following stops on
-`follow_me/stop` (or `stopFollowing`), when the isaacbot leaves Automatic, when a mission starts, and
-when the Following server gives up searching for a lost person. `follow_me/status` says what it is
-doing. Logs: the `follow_me` node in `/tmp/isaacbot_amr_follow_me.log` on the orchestrator
-(`ssh -p 24 root@<isaacbot-lan-ip>`), `fmoc` in `/tmp/isaacbot_amr_sensors.log` on the sensors container
-(`ssh -p 23`).
 
 ## ROS namespace
 

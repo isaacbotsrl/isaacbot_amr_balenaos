@@ -38,8 +38,8 @@ COMPOSE = {
             'ISAACBOT_AMR_UI_PASSWORD': None}},
         'isaacbot-amr-sensors': {'environment': {
             'ISAACBOT_AMR_SYSTEM_NAMESPACE': 'isaacbot', 'ISAACBOT_AMR_X_MODE': 'client',
-            'ISAACBOT_AMR_ORCH_NAV_MAP': None, 'ISAACBOT_AMR_SENSORS_CAMERA_FPS': '15',
-            'ISAACBOT_AMR_SYSTEM_USE_CAMERA': False}},
+            'ISAACBOT_AMR_ORCH_NAV_MAP': None, 'ISAACBOT_AMR_SENSORS_TERRAIN': 'false',
+            'ISAACBOT_AMR_SYSTEM_USE_LIDAR': False}},
         'isaacbot-amr-network': {'environment': {
             'ISAACBOT_AMR_NETWORK_ENABLE': 'true', 'NETUI_PORT': '5080', 'NETUI_PASSWORD': None}},
     }
@@ -101,18 +101,25 @@ def test_real_compose_names_follow_the_scope_schema():
         sorted(n for n in isaacbot if be.group_of(n) == 'Other')
 
 
+def test_real_compose_declares_no_camera_or_follow_me_variable():
+    names = {e.name for e in be.load_compose(be.DEFAULT_COMPOSE)[0]}
+    gone = sorted(n for n in names
+                  if 'CAMERA' in n or 'FOLLOW_ME' in n or n == 'ISAACBOT_AMR_SENSORS_PERSON_DETECTION')
+    assert not gone, gone
+
+
 def test_network_only_variables_are_scoped_to_the_network_service():
     e = entries()
     assert ('ISAACBOT_AMR_NETWORK_ENABLE', 'device', 'isaacbot-amr-network') in e
     assert ('NETUI_PORT', 'device', 'isaacbot-amr-network') in e
     # Declared by one ROS service only, but part of the shared ISAACBOT_AMR_* list: all services.
-    assert ('ISAACBOT_AMR_SENSORS_CAMERA_FPS', 'device', '*') in e
+    assert ('ISAACBOT_AMR_SENSORS_TERRAIN', 'device', '*') in e
 
 
 def test_values_start_unset_and_defaults_are_strings():
     e = entries()
     assert all(x.value is None for x in e.values())
-    assert e[('ISAACBOT_AMR_SYSTEM_USE_CAMERA', 'device', '*')].default == 'false'
+    assert e[('ISAACBOT_AMR_SYSTEM_USE_LIDAR', 'device', '*')].default == 'false'
     assert e[('ISAACBOT_AMR_ORCH_NAV_MAP', 'device', '*')].default is None
 
 
@@ -144,7 +151,7 @@ def test_merge_keeps_user_values_scopes_and_extra_entries():
 def test_save_load_roundtrip_never_stores_secrets(tmp_path):
     path = tmp_path / 'env.yaml'
     items = be.entries_from_compose(COMPOSE)
-    items.append(be.Entry('ISAACBOT_AMR_SYSTEM_USE_CAMERA', 'true', service='isaacbot-amr-sensors'))
+    items.append(be.Entry('ISAACBOT_AMR_SYSTEM_USE_LIDAR', 'true', service='isaacbot-amr-sensors'))
     items[0].value = 'true'  # YAML must keep it a string
     secret = next(e for e in items if e.name == 'NETUI_PASSWORD')
     secret.value = 'hunter2'
@@ -304,7 +311,7 @@ def test_write_yes_sets_only_changed_entries(tmp_path):
 def test_dump_then_diff_is_clean(tmp_path, capsys):
     env_file = tmp_path / 'env.yaml'
     rows = [row('ISAACBOT_AMR_X_MODE', 'peer', service='isaacbot-amr-platform'),
-            row('ISAACBOT_AMR_SENSORS_CAMERA_FPS', '6'), row('START_SSHD', '1', device='*')]
+            row('ISAACBOT_AMR_SENSORS_TERRAIN', 'true'), row('START_SSHD', '1', device='*')]
     cli = be.BalenaCli(FakeRunner(rows=rows))
     base = ['--file', str(env_file), '--compose', str(compose_file(tmp_path)),
             '--device', 'ardennes-001']
@@ -346,13 +353,21 @@ def test_plan_follows_the_gps_map_tf_follow_up_rename():
 def test_plan_keeps_value_level_and_service():
     rows = [row('ISAACBOT_AMR_START_NAVIGATION', 'true', device='*', id_=1),
             row('ISAACBOT_AMR_USE_GPS', 'true', id_=2),
-            row('ISAACBOT_AMR_CAMERA_FPS', '6', service='isaacbot-amr-sensors', id_=3),
+            row('ISAACBOT_AMR_USE_TERRAIN', 'true', service='isaacbot-amr-sensors', id_=3),
             row('START_SSHD', '1', id_=4)]
     assert plan_of(rows) == {
         ('ISAACBOT_AMR_START_NAVIGATION', ('ISAACBOT_AMR_ORCH_NAVIGATION', 'fleet', '*'), 'true', 'add'),
         ('ISAACBOT_AMR_USE_GPS', ('ISAACBOT_AMR_SYSTEM_USE_GPS', 'device', '*'), 'true', 'add'),
-        ('ISAACBOT_AMR_CAMERA_FPS', ('ISAACBOT_AMR_SENSORS_CAMERA_FPS', 'device', 'isaacbot-amr-sensors'), '6',
-         'add')}
+        ('ISAACBOT_AMR_USE_TERRAIN', ('ISAACBOT_AMR_SENSORS_TERRAIN', 'device', 'isaacbot-amr-sensors'),
+         'true', 'add')}
+
+
+def test_plan_leaves_the_removed_camera_and_follow_me_names_alone():
+    # The camera and follow-me are gone: their old names are not renamed to dead new ones.
+    rows = [row('ISAACBOT_AMR_USE_CAMERA', 'true', id_=1),
+            row('ISAACBOT_AMR_START_FOLLOW_ME', 'true', id_=2),
+            row('ISAACBOT_AMR_CAMERA_FPS', '6', service='isaacbot-amr-sensors', id_=3)]
+    assert plan_of(rows) == set()
 
 
 def test_plan_splits_zenoh_mode_per_container():
