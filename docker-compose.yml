@@ -18,15 +18,15 @@ version: '2.4'
 # 127.0.0.1:7447 (isaacbot-amr-zenoh-router, its own service so it keeps running while the others
 # restart), and the sensors receive UDP (NMEA 10110, RS16 6699/7788) directly. Each SSH-enabled
 # container has its own sshd port: platform 22, sensors 23, orchestrator 24,
-# drive-interface 25, vda5050 26.
+# drive-interface 25, vda5050 26, camera 27.
 #
 # Environment
 #   Each service declares only the variables it reads. `KEY: 'value'` is a default; `KEY:`
 #   stays unset unless balenaCloud sets it. A balenaCloud variable overrides the default, and
 #   an all-services one reaches every container whether or not it is declared here.
 #   Names are ISAACBOT_AMR_<SCOPE>_<THING>: SCOPE is the container that acts on it (PLATFORM, ORCH,
-#   SENSORS, UI, VDA5050, NETWORK) or SYSTEM when several do - set an ISAACBOT_AMR_SYSTEM_* variable
-#   for all services so they agree. The Zenoh mode is ISAACBOT_AMR_ZENOH_MODE_<CONTAINER>.
+#   SENSORS, CAMERA, UI, VDA5050, NETWORK) or SYSTEM when several do - set an
+#   ISAACBOT_AMR_SYSTEM_* variable for all services so they agree. The Zenoh mode is ISAACBOT_AMR_ZENOH_MODE_<CONTAINER>.
 #   Reference: README.md "Device variables". Old names: tools/env_renames.yaml. balenaCloud
 #   values: tools/balena_env*.yaml (tools/balena_env.py).
 #
@@ -40,7 +40,7 @@ version: '2.4'
 #                                isaacbot_amr_description in the platform; unset = URDF default
 #
 # --- Zenoh session mode, one per container ---
-# ISAACBOT_AMR_ZENOH_MODE_<PLATFORM|ORCH|SENSORS|VDA5050>
+# ISAACBOT_AMR_ZENOH_MODE_<PLATFORM|ORCH|SENSORS|VDA5050|CAMERA>
 #                                peer = direct links between processes (platform default, so its
 #                                control loops never wait on the router); client = one link to the
 #                                router (the others' default). See README.md "ROS 2 over the isaacbot
@@ -72,6 +72,12 @@ version: '2.4'
 # --- isaacbot-amr-sensors ---
 # ISAACBOT_AMR_SENSORS_ENABLE           run the sensor payload drivers at all
 # ISAACBOT_AMR_SENSORS_TERRAIN          ground slope from the lidar cloud (needs ISAACBOT_AMR_SYSTEM_USE_LIDAR)
+#
+# --- isaacbot-amr-camera ---
+# ISAACBOT_AMR_CAMERA_ENABLE            stream the RealSense colourized depth to the drive UI
+# ISAACBOT_AMR_CAMERA_FPS / _DEPTH_PROFILE   depth rate (6, 15, 30) and resolution WxH
+# ISAACBOT_AMR_CAMERA_STREAM_PORT       web_video_server port on 127.0.0.1 (the drive interface's
+#                                ISAACBOT_AMR_UI_CAMERA_STREAM must point at it)
 #
 # --- isaacbot-amr-drive-interface ---
 # ISAACBOT_AMR_UI_*                     on/off, http port, login, teleop limits (m/s, rad/s), rim-speed
@@ -203,6 +209,39 @@ services:
       ISAACBOT_AMR_SENSORS_ENABLE: 'false'
       ISAACBOT_AMR_SENSORS_TERRAIN: 'false'
 
+  # RealSense D435i colourized depth as an MJPEG stream for the drive UI (camera.launch.py:
+  # realsense2_camera with its colorizer + web_video_server on 127.0.0.1 only; the drive
+  # interface's nginx proxies /camera/ to it behind its login). Viewing only: nothing navigates
+  # with it. Idle unless ISAACBOT_AMR_CAMERA_ENABLE=true. sshd on 27.
+  isaacbot-amr-camera:
+    build:
+      context: ./isaacbot_amr_camera
+    # Start order only; start.sh still waits until the router accepts connections.
+    depends_on:
+      - isaacbot-amr-zenoh-router
+    restart: always
+    network_mode: host
+    # The RealSense enumerates under /dev/bus/usb and re-enumerates on every re-plug, so a fixed
+    # `devices:` list would not follow it. Privileged alone does not either (Docker's /dev is
+    # filled once at start); start.sh mounts the kernel's devtmpfs over /dev, which needs
+    # privileged. Only done with ISAACBOT_AMR_CAMERA_ENABLE=true.
+    privileged: true
+    environment:
+      ISAACBOT_AMR_SYSTEM_NAMESPACE: 'isaacbot'
+      ISAACBOT_AMR_ZENOH_MODE_CAMERA: 'client'
+      ISAACBOT_AMR_CAMERA_ENABLE: 'false'
+      ISAACBOT_AMR_CAMERA_FPS: '15'
+      ISAACBOT_AMR_CAMERA_DEPTH_PROFILE: '424x240'
+      ISAACBOT_AMR_CAMERA_STREAM_PORT: '8081'
+    healthcheck:
+      # Script in the image (reads ISAACBOT_AMR_CAMERA_STREAM_PORT); no `$` here (balena's
+      # compose parser mangles `$$`).
+      test: ["CMD", "/usr/local/bin/healthcheck.sh"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
   # Drive UI (isaacbot_amr_drive_interface), served by nginx with a login on ISAACBOT_AMR_UI_PORT. Its joystick
   # drives through isaacbot_amr_drive_mode in the orchestrator. Not served without ISAACBOT_AMR_UI_PASSWORD
   # (the container idles); sshd on 25.
@@ -223,6 +262,7 @@ services:
       ISAACBOT_AMR_UI_TRACK_WIDTH: '1.0204'
       ISAACBOT_AMR_UI_EXPO_LINEAR: '0.3'
       ISAACBOT_AMR_UI_EXPO_ANGULAR: '0.5'
+      ISAACBOT_AMR_UI_CAMERA_STREAM: '127.0.0.1:8081'
     healthcheck:
       # Script in the image (reads ISAACBOT_AMR_UI_PORT); no `$` here (balena's compose parser mangles
       # `$$`).

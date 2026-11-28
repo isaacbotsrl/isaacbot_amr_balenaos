@@ -57,14 +57,15 @@ variables:
   - {name: ISAACBOT_AMR_SYSTEM_MOUNT_LIDAR_YAW, value: '0', default: null, level: device, service: '*'}
   # --- Zenoh session mode ---
   - {name: ISAACBOT_AMR_ZENOH_MODE_PLATFORM, value: null, default: peer, level: device, service: '*'}
-  - {name: ISAACBOT_AMR_ZENOH_MODE_PLATFORM, value: peer, default: null, level: device, service: isaacbot-amr-platform}
+  - {name: ISAACBOT_AMR_ZENOH_MODE_PLATFORM, value: peer, default: peer, level: device, service: isaacbot-amr-platform}
   - {name: ISAACBOT_AMR_ZENOH_MODE_ORCH, value: null, default: client, level: device, service: '*'}
   - {name: ISAACBOT_AMR_ZENOH_MODE_SENSORS, value: null, default: client, level: device, service: '*'}
-  - {name: ISAACBOT_AMR_ZENOH_MODE_SENSORS, value: client, default: null, level: device, service: isaacbot-amr-sensors}
+  - {name: ISAACBOT_AMR_ZENOH_MODE_SENSORS, value: client, default: client, level: device, service: isaacbot-amr-sensors}
+  - {name: ISAACBOT_AMR_ZENOH_MODE_CAMERA, value: null, default: client, level: device, service: '*'}
   - {name: ISAACBOT_AMR_ZENOH_MODE_VDA5050, value: null, default: client, level: device, service: '*'}
   # --- Platform ---
   - {name: ISAACBOT_AMR_PLATFORM_ENABLE, value: null, default: 'true', level: device, service: '*'}
-  - {name: ISAACBOT_AMR_PLATFORM_ENABLE, value: 'true', default: null, level: device, service: isaacbot-amr-platform}
+  - {name: ISAACBOT_AMR_PLATFORM_ENABLE, value: 'true', default: 'true', level: device, service: isaacbot-amr-platform}
   - {name: ISAACBOT_AMR_PLATFORM_FOXGLOVE_TOPIC_WHITELIST, value: null, default: null, level: device, service: '*'}
   - {name: ISAACBOT_AMR_PLATFORM_FOXGLOVE_SERVICE_WHITELIST, value: null, default: null, level: device, service: '*'}
   # --- Orchestrator ---
@@ -75,9 +76,14 @@ variables:
   - {name: ISAACBOT_AMR_ORCH_NAV_PROFILE, value: indoor, default: indoor, level: device, service: '*'}
   # --- Sensors ---
   - {name: ISAACBOT_AMR_SENSORS_ENABLE, value: null, default: 'false', level: device, service: '*'}
-  - {name: ISAACBOT_AMR_SENSORS_ENABLE, value: 'true', default: null, level: device, service: isaacbot-amr-sensors}
+  - {name: ISAACBOT_AMR_SENSORS_ENABLE, value: 'true', default: 'false', level: device, service: isaacbot-amr-sensors}
   - {name: ISAACBOT_AMR_SENSORS_TERRAIN, value: null, default: 'false', level: device, service: '*'}
-  - {name: ISAACBOT_AMR_SENSORS_TERRAIN, value: 'false', default: null, level: device, service: isaacbot-amr-sensors}
+  - {name: ISAACBOT_AMR_SENSORS_TERRAIN, value: 'false', default: 'false', level: device, service: isaacbot-amr-sensors}
+  # --- Camera stream ---
+  - {name: ISAACBOT_AMR_CAMERA_ENABLE, value: null, default: 'false', level: device, service: '*'}
+  - {name: ISAACBOT_AMR_CAMERA_FPS, value: null, default: '15', level: device, service: '*'}
+  - {name: ISAACBOT_AMR_CAMERA_DEPTH_PROFILE, value: null, default: 424x240, level: device, service: '*'}
+  - {name: ISAACBOT_AMR_CAMERA_STREAM_PORT, value: null, default: '8081', level: device, service: '*'}
   # --- Drive interface ---
   - {name: ISAACBOT_AMR_UI_ENABLE, value: 'true', default: 'true', level: device, service: '*'}
   - {name: ISAACBOT_AMR_UI_PORT, value: '80', default: '5000', level: device, service: '*'}
@@ -89,6 +95,7 @@ variables:
   - {name: ISAACBOT_AMR_UI_TRACK_WIDTH, value: '1.0204', default: '1.0204', level: device, service: '*'}
   - {name: ISAACBOT_AMR_UI_EXPO_LINEAR, value: '0.3', default: '0.3', level: device, service: '*'}
   - {name: ISAACBOT_AMR_UI_EXPO_ANGULAR, value: '0.5', default: '0.5', level: device, service: '*'}
+  - {name: ISAACBOT_AMR_UI_CAMERA_STREAM, value: null, default: '127.0.0.1:8081', level: device, service: '*'}
   - {name: ISAACBOT_AMR_UI_AUX_OUTPUT_NAMES, value: null, default: null, level: device, service: '*'}
   - {name: ISAACBOT_AMR_UI_AUX_INPUT_NAMES, value: null, default: null, level: device, service: '*'}
   # --- VDA 5050 ---

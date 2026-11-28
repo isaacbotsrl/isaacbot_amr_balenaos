@@ -65,6 +65,8 @@ fi
 
 export ISAACBOT_AMR_UI_PORT="${ISAACBOT_AMR_UI_PORT:-5000}"
 export ISAACBOT_AMR_UI_BRIDGE="${ISAACBOT_AMR_UI_BRIDGE:-127.0.0.1:8765}"
+# web_video_server in isaacbot-amr-camera (its ISAACBOT_AMR_CAMERA_STREAM_PORT).
+export ISAACBOT_AMR_UI_CAMERA_STREAM="${ISAACBOT_AMR_UI_CAMERA_STREAM:-127.0.0.1:8081}"
 ISAACBOT_AMR_UI_USER="${ISAACBOT_AMR_UI_USER:-isaacbot}"
 
 # foxglove_bridge can drive the isaacbot and trip the e-stop; never serve it without a login.
@@ -93,7 +95,7 @@ cat > /tmp/drive-config.json <<JSON
 }
 JSON
 
-envsubst '${ISAACBOT_AMR_UI_PORT} ${ISAACBOT_AMR_UI_BRIDGE}' \
+envsubst '${ISAACBOT_AMR_UI_PORT} ${ISAACBOT_AMR_UI_BRIDGE} ${ISAACBOT_AMR_UI_CAMERA_STREAM}' \
   < /etc/nginx/drive.conf.template > /tmp/nginx.conf
 nginx -t -c /tmp/nginx.conf
 

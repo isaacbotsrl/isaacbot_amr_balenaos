@@ -21,6 +21,7 @@ service's build context in `docker-compose.yml`:
 | `isaacbot-amr-platform`      | `isaacbot_amr_platform/`      | Ubuntu 26.04 + ROS 2 Lyrical + isaacbot firmware (sshd, `isaacbot_amr_bringup`, rosbridge, foxglove_bridge); `start.sh` is the entrypoint |
 | `isaacbot-amr-orchestrator` | `isaacbot_amr_orchestrator/` | Ubuntu 26.04 + ROS 2 Lyrical + [`isaacbot_amr_orchestrator`](https://github.com/isaacbotsrl/isaacbot_amr_orchestrator) — the autonomy stack (Nav 2 via `isaacbot_amr_navigation`, plus `isaacbot_amr_mission_manager`), plus an sshd on port 24 and the Claude Code CLI with `ros-mcp` registered; `start.sh` is the entrypoint. Idle unless enabled, see [Where the orchestrator runs](#where-the-orchestrator-runs) |
 | `isaacbot-amr-sensors` | `isaacbot_amr_sensors/` | Ubuntu 26.04 + ROS 2 Lyrical + [`isaacbot_amr_sensors`](https://github.com/isaacbotsrl/isaacbot_amr_sensors) — the sensor payload: RUTX11 GNSS driver (`gps/fix`), RoboSense RS16 lidar driver (`scan`, `rslidar_points`), with their diagnostics, and [`isaacbot_amr_perception`](https://github.com/isaacbotsrl/isaacbot_amr_perception) on top of them (terrain slope), plus an sshd on port 23 and the Claude Code CLI with `ros-mcp` registered. Drivers only publish, so a different sensor changes this image only; `start.sh` is the entrypoint |
+| `isaacbot-amr-camera` | `isaacbot_amr_camera/` | Ubuntu 26.04 + ROS 2 Lyrical + `realsense2_camera` and `web_video_server` from apt (no workspace): the RealSense D435i's colourized depth as an MJPEG stream for the drive UI, on `127.0.0.1:8081` only. Privileged (USB hot-plug), sshd on port 27. Viewing only. Idle unless enabled, see [Camera stream](#camera-stream) |
 | `isaacbot-amr-drive-interface` | `isaacbot_amr_drive_interface/` | nginx + [`isaacbot_amr_drive_interface`](https://github.com/isaacbotsrl/isaacbot_amr_drive_interface) — Boxer / IndoorNav-style drive UI on port 5000 behind a login; nginx proxies `/ws` to foxglove_bridge (no ROS inside). Plus an sshd on port 25 and the Claude Code CLI with `ros-mcp` registered. See [Drive interface](#drive-interface) |
 | `isaacbot-amr-vda5050` | `isaacbot_amr_vda5050/` | Ubuntu 26.04 + ROS 2 Lyrical + [`isaacbot_amr_vda5050`](https://github.com/isaacbotsrl/isaacbot_amr_vda5050) — the VDA 5050 2.0 fleet interface (InOrbit's MQTT connector, vendored, driving the isaacbot through `isaacbot_amr_mission_manager`), an optional Mosquitto broker (1883, WebSockets 9001), plus an sshd on port 26 and the Claude Code CLI with `ros-mcp` registered. Idle unless enabled, see [VDA 5050](#vda-5050) |
 | `isaacbot-amr-network` | `isaacbot_amr_network/` | Python + [`isaacbot_amr_networking`](https://github.com/isaacbotsrl/isaacbot_amr_networking) (`rutx11/`): web page on port 5080 (behind a login) that switches the RUTX11's Wi-Fi uplink in place and keeps the router's firewall/NAT consistent (no ROS, no sshd). See [Network uplink page](#network-uplink-page) |
@@ -40,6 +41,11 @@ isaacbot_amr_balenaos/
 │   └── start.sh
 ├── isaacbot_amr_sensors/
 │   ├── Dockerfile
+│   └── start.sh
+├── isaacbot_amr_camera/
+│   ├── Dockerfile
+│   ├── camera.launch.py
+│   ├── healthcheck.sh
 │   └── start.sh
 ├── isaacbot_amr_drive_interface/
 │   ├── Dockerfile
@@ -183,9 +189,11 @@ All containers use host networking, so these bind directly to the device:
 | 24     | sshd (`isaacbot-amr-orchestrator`)       |
 | 25     | sshd (`isaacbot-amr-drive-interface`)    |
 | 26     | sshd (`isaacbot-amr-vda5050`)            |
+| 27     | sshd (`isaacbot-amr-camera`)             |
 | 1883   | MQTT, VDA 5050 (`isaacbot-amr-vda5050`'s Mosquitto, with `ISAACBOT_AMR_VDA5050_LOCAL_BROKER=true`; anonymous, LAN only) |
 | 5000   | Drive interface (`isaacbot-amr-drive-interface`, plain http, basic-auth login; `/ws` is proxied to 8765) |
 | 5080   | Network page: switch the router's Wi-Fi uplink (`isaacbot-amr-network`, plain http, basic-auth login) |
+| 8081   | Camera MJPEG stream (`isaacbot-amr-camera`'s web_video_server; **127.0.0.1 only**, reached through the drive interface's `/camera/`) |
 | 7447   | Zenoh router (`isaacbot-amr-zenoh-router`; loopback + isaacbot LAN only, see below) |
 | 8765   | foxglove_bridge                |
 | 9001   | MQTT over WebSockets (`isaacbot-amr-vda5050`'s Mosquitto), for browser tools such as vda5050_visualizer |
@@ -196,7 +204,8 @@ All containers use host networking, so these bind directly to the device:
 | 48484  | balena supervisor              |
 
 Host networking gives every container a single port space, so each sshd has its own port —
-platform **22**, sensors **23**, orchestrator **24**, drive-interface **25**, vda5050 **26**.
+platform **22**, sensors **23**, orchestrator **24**, drive-interface **25**, vda5050 **26**,
+camera **27**.
 No ROS container runs a Zenoh router of its own: they all join `isaacbot-amr-zenoh-router` on 7447 (see
 [ROS 2 over the isaacbot LAN](#ros-2-over-the-isaacbot-lan-zenoh)).
 
@@ -309,6 +318,10 @@ in. It is built for one isaacbot and indoor navigation.
   it off again; twist_mux's timeout stops the isaacbot.
 - **Gamepad:** a pad drives only while L1/LB is held.
 - **Other controls:** e-stop buttons call the `hardware_interface/sw_*` Trigger services.
+- **Camera** (Drive tab): the RealSense's colourized depth from `isaacbot-amr-camera`, an
+  MJPEG `<img>` from `/camera/` (nginx → `ISAACBOT_AMR_UI_CAMERA_STREAM`, behind the login).
+  Per browser it can be hidden; it also pauses while the tab is in the background or the link
+  is slow, and retries every 5 s while the camera container is off. See [Camera stream](#camera-stream).
 - **Top bar:** safety (e-stop, latch, `motion_lock`), diagnostics, battery and
   link latency (a round trip through `/rosapi/get_time`).
 - **Map view:** shows the occupancy map, the lidar scan, the Nav 2 plan and the isaacbot. Tools:
@@ -351,6 +364,7 @@ per build. The image runs no ROS itself, but carries `claude` and `ros-mcp` like
 | `ISAACBOT_AMR_UI_MAX_LINEAR` / `_ANGULAR` | `1.0` / `1.0` | 100 % speed preset in m/s / rad/s; the presets are 20/50/80/100 % of it. The drive controller clamps at 1.2 m/s, 1.0 rad/s. |
 | `ISAACBOT_AMR_UI_MAX_RIM_SPEED` / `_TRACK_WIDTH` | `1.7` / `1.0204` | Outer-wheel rim-speed budget (m/s) and effective track width (m), as `max_wheel_rim_speed` / `effective_track_width` in isaacbot_amr_crsf_teleop.yaml: above the budget v and w are scaled together, keeping the arc. `0` disables the limit. |
 | `ISAACBOT_AMR_UI_EXPO_LINEAR` / `_ANGULAR` | `0.3` / `0.5` | Stick expo per axis, `0` (linear) to `1` (softest): small stick moves give much less speed, full stick is still full speed. Out-of-range values fall back to the default. |
+| `ISAACBOT_AMR_UI_CAMERA_STREAM` | `127.0.0.1:8081` | Where nginx proxies `/camera/`: `isaacbot-amr-camera`'s web_video_server. Keep the port equal to `ISAACBOT_AMR_CAMERA_STREAM_PORT`. |
 | `ISAACBOT_AMR_UI_AUX_OUTPUT_NAMES` / `ISAACBOT_AMR_UI_AUX_INPUT_NAMES` | unset | Names for the six aux outputs (PLC DIO00..05) and inputs (DIO06..11) in the Aux IO popup, comma-separated in order, e.g. `Beacon,Tool power,,,,`. A blank or missing entry keeps the default name ("Output 3" and so on). |
 
 Limitations:
@@ -359,6 +373,33 @@ Limitations:
   interface is reachable on the isaacbot LAN only.
 - A page served over https would need `wss`; nginx already builds the websocket URL from the
   page scheme, so a TLS proxy in front of port 5000 works unchanged.
+
+## Camera stream
+
+`isaacbot-amr-camera` streams the RealSense D435i's depth, colourized, to the drive UI's
+**Camera** card. It is for looking around while driving: navigation and localization stay
+lidar-only, and the URDF has no camera link.
+
+- `realsense2_camera` runs with only depth on and its colorizer filter enabled, so
+  `<ns>/camera/depth/image_rect_raw` carries **rgb8** (histogram-equalized colour map), not
+  16-bit depth. No colour, IR, IMU, point cloud or TF.
+- `web_video_server` serves it as MJPEG on `127.0.0.1:8081` (it has no login, hence loopback).
+  The drive interface's nginx proxies `/camera/` to it behind its own login:
+  `http://<isaacbot>:<ui-port>/camera/stream?topic=/<ns>/camera/depth/image_rect_raw&type=mjpeg&quality=60`.
+  It encodes only while a browser is watching.
+- The camera plugs into the Pi's USB. The container is privileged and `start.sh` mounts the
+  kernel's devtmpfs over `/dev`, so a re-plugged camera comes back without a restart (the
+  driver waits for one when it is missing). The healthcheck asks web_video_server, which
+  answers with or without a camera, so an unplugged camera does not restart the container.
+- Logs: `/tmp/isaacbot_amr_camera.log` (`ssh -p 27 root@<isaacbot-lan-ip>`).
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `ISAACBOT_AMR_CAMERA_ENABLE` | `false` | `true` starts the driver and the streamer. `false` idles the container (sshd on 27 only); the drive UI then shows "No camera stream". |
+| `ISAACBOT_AMR_CAMERA_FPS` | `15` | Depth frame rate: `6`, `15` or `30`. |
+| `ISAACBOT_AMR_CAMERA_DEPTH_PROFILE` | `424x240` | Depth resolution `WxH`, one the D435i supports (e.g. `480x270`, `640x480`, `848x480`). |
+| `ISAACBOT_AMR_CAMERA_STREAM_PORT` | `8081` | web_video_server's port on 127.0.0.1. Change `ISAACBOT_AMR_UI_CAMERA_STREAM` with it. |
+| `ISAACBOT_AMR_ZENOH_MODE_CAMERA` | `client` | As the other containers' Zenoh mode. |
 
 ## Network uplink page
 
@@ -405,8 +446,8 @@ fleet or device variable reaches every container either way. Defaults come from
 
 Names follow `ISAACBOT_AMR_<SCOPE>_<THING>`:
 
-- **SCOPE = a container** (`PLATFORM`, `ORCH`, `SENSORS`, `UI` for the drive interface, `VDA5050`,
-  `NETWORK`): that container acts on it. Another container may read it too; the *Also read by*
+- **SCOPE = a container** (`PLATFORM`, `ORCH`, `SENSORS`, `CAMERA`, `UI` for the drive interface,
+  `VDA5050`, `NETWORK`): that container acts on it. Another container may read it too; the *Also read by*
   column says so where it matters.
 - **SCOPE = `SYSTEM`**: several containers act on it. Always set an `ISAACBOT_AMR_SYSTEM_*` variable for
   **all services**, never scoped to one, so they agree.
@@ -451,7 +492,7 @@ warning in `/tmp/isaacbot_amr_bringup.log`.
 
 | Variable | Default | Effect |
 |----------|---------|--------|
-| `ISAACBOT_AMR_ZENOH_MODE_PLATFORM` / `_ORCH` / `_SENSORS` / `_VDA5050` | `peer` / `client` / `client` / `client` | How that container's ROS processes join the graph. `peer`: direct links between processes, plus one to the router. `client`: one link each, to `isaacbot-amr-zenoh-router`. The split keeps the platform's control loops independent of the router, which stalls for up to a minute while cleaning up after an orchestrator restart. See [ROS 2 over the isaacbot LAN](#ros-2-over-the-isaacbot-lan-zenoh) before changing one. |
+| `ISAACBOT_AMR_ZENOH_MODE_PLATFORM` / `_ORCH` / `_SENSORS` / `_VDA5050` / `_CAMERA` | `peer` / `client` / `client` / `client` / `client` | How that container's ROS processes join the graph. `peer`: direct links between processes, plus one to the router. `client`: one link each, to `isaacbot-amr-zenoh-router`. The split keeps the platform's control loops independent of the router, which stalls for up to a minute while cleaning up after an orchestrator restart. See [ROS 2 over the isaacbot LAN](#ros-2-over-the-isaacbot-lan-zenoh) before changing one. |
 
 ### Platform (`ISAACBOT_AMR_PLATFORM_*`)
 
@@ -478,6 +519,10 @@ Localization has no variable: Nav 2 always plans in `<namespace>/map`, and `isaa
 |----------|---------|--------|
 | `ISAACBOT_AMR_SENSORS_ENABLE` | `false` | `true` starts the sensor payload in `isaacbot-amr-sensors` (GNSS with `ISAACBOT_AMR_SYSTEM_USE_GPS`, lidar with `ISAACBOT_AMR_SYSTEM_USE_LIDAR`). `false` idles the container. It also idles when both `ISAACBOT_AMR_SYSTEM_USE_GPS` and `ISAACBOT_AMR_SYSTEM_USE_LIDAR` are false, since there is no driver to run. |
 | `ISAACBOT_AMR_SENSORS_TERRAIN` | `false` | Ground slope from the lidar cloud (`terrain/incline`, `terrain/ground_confidence`). Needs `ISAACBOT_AMR_SYSTEM_USE_LIDAR=true`. |
+
+### Camera stream (`ISAACBOT_AMR_CAMERA_*`)
+
+See [Camera stream](#camera-stream).
 
 ### Drive interface (`ISAACBOT_AMR_UI_*`)
 

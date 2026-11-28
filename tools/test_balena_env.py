@@ -91,7 +91,8 @@ def test_real_compose_zenoh_modes_are_plain_all_services_entries():
     assert zenoh == {('ISAACBOT_AMR_ZENOH_MODE_PLATFORM', 'device', '*'): 'peer',
                      ('ISAACBOT_AMR_ZENOH_MODE_ORCH', 'device', '*'): 'client',
                      ('ISAACBOT_AMR_ZENOH_MODE_SENSORS', 'device', '*'): 'client',
-                     ('ISAACBOT_AMR_ZENOH_MODE_VDA5050', 'device', '*'): 'client'}
+                     ('ISAACBOT_AMR_ZENOH_MODE_VDA5050', 'device', '*'): 'client',
+                     ('ISAACBOT_AMR_ZENOH_MODE_CAMERA', 'device', '*'): 'client'}
 
 
 def test_real_compose_names_follow_the_scope_schema():
@@ -101,11 +102,22 @@ def test_real_compose_names_follow_the_scope_schema():
         sorted(n for n in isaacbot if be.group_of(n) == 'Other')
 
 
-def test_real_compose_declares_no_camera_or_follow_me_variable():
+def test_real_compose_declares_no_removed_camera_or_follow_me_variable():
+    """The 2026-11-28 camera/follow-me names stay gone; the stream's ISAACBOT_AMR_CAMERA_* are new."""
     names = {e.name for e in be.load_compose(be.DEFAULT_COMPOSE)[0]}
     gone = sorted(n for n in names
-                  if 'CAMERA' in n or 'FOLLOW_ME' in n or n == 'ISAACBOT_AMR_SENSORS_PERSON_DETECTION')
+                  if n.startswith(('ISAACBOT_AMR_SENSORS_CAMERA_', 'ISAACBOT_AMR_SYSTEM_MOUNT_CAMERA_'))
+                  or n in ('ISAACBOT_AMR_SYSTEM_USE_CAMERA', 'ISAACBOT_AMR_ORCH_NAV_USE_CAMERA',
+                           'ISAACBOT_AMR_SENSORS_PERSON_DETECTION')
+                  or 'FOLLOW_ME' in n)
     assert not gone, gone
+
+
+def test_camera_stream_variables_are_grouped():
+    e = {x.key: x for x in be.load_compose(be.DEFAULT_COMPOSE)[0]}
+    assert e[('ISAACBOT_AMR_CAMERA_ENABLE', 'device', '*')].default == 'false'
+    assert be.group_of('ISAACBOT_AMR_CAMERA_FPS') == 'Camera stream'
+    assert e[('ISAACBOT_AMR_UI_CAMERA_STREAM', 'device', '*')].default == '127.0.0.1:8081'
 
 
 def test_network_only_variables_are_scoped_to_the_network_service():

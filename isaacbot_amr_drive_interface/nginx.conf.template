@@ -13,7 +13,8 @@
 # limitations under the License.
 
 # isaacbot-amr-drive-interface: serves the drive UI and proxies the foxglove_bridge websocket.
-# Rendered by start.sh (envsubst on ${ISAACBOT_AMR_UI_PORT} and ${ISAACBOT_AMR_UI_BRIDGE}).
+# Rendered by start.sh (envsubst on ${ISAACBOT_AMR_UI_PORT}, ${ISAACBOT_AMR_UI_BRIDGE} and
+# ${ISAACBOT_AMR_UI_CAMERA_STREAM}).
 worker_processes 1;
 pid /tmp/nginx.pid;
 error_log /dev/stderr warn;
@@ -66,6 +67,18 @@ http {
             proxy_read_timeout 1h;
             proxy_send_timeout 1h;
             proxy_buffering off;
+        }
+
+        # The camera's MJPEG stream (web_video_server in isaacbot-amr-camera, loopback only and
+        # without a login of its own), behind the same login as the page: an <img> on the page
+        # sends the credentials with it. 502 while that container idles or is not deployed; the
+        # page then shows the camera as off. No buffering: every frame goes out as it arrives.
+        location /camera/ {
+            proxy_pass http://${ISAACBOT_AMR_UI_CAMERA_STREAM}/;
+            proxy_http_version 1.1;
+            proxy_buffering off;
+            proxy_read_timeout 1h;
+            proxy_send_timeout 1h;
         }
 
         location = /config.json {
